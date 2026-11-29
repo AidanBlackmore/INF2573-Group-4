@@ -28,7 +28,9 @@ export function introStart(view: Timed): number {
 
 export type IntroBeat = { id: string; eyebrow: string; title: string; text: string; art: string; secs: number };
 
-// Four beats, 45 seconds in all. The narrator reads each `text` (NARRATION in content.ts).
+// Four beats, 42 seconds in all. The narrator reads each `text` (NARRATION in content.ts). Each beat
+// lasts its recording (public/narration/intro-N.mp3: 7.3, 8.2, 8.8 and 10.1 s) plus a moment to read
+// the card; the TV also waits for the narrator to finish (useNarratedStep).
 export const INTRO: IntroBeat[] = [
   {
     id: "intro-1",
@@ -36,7 +38,7 @@ export const INTRO: IntroBeat[] = [
     title: "A storm. A birthday dinner.",
     text: "Lord Fenwick has invited you all to his birthday dinner. The road has flooded, so nobody leaves before dawn.",
     art: "bg-title-hallway",
-    secs: 10,
+    secs: 9,
   },
   {
     id: "intro-2",
@@ -44,7 +46,7 @@ export const INTRO: IntroBeat[] = [
     title: "One of you is a murderer.",
     text: "When the lights come back on, Lord Fenwick is face-down in the trifle. One of you killed him, and only they know it.",
     art: "bg-blackout-ink",
-    secs: 11,
+    secs: 10,
   },
   {
     id: "intro-3",
@@ -52,7 +54,7 @@ export const INTRO: IntroBeat[] = [
     title: "Three questions about you.",
     text: "First you answer three questions on your phone. Your answers are hidden around the house as notes. The murderer's notes give them away.",
     art: "bg-evidence-wall",
-    secs: 12,
+    secs: 11,
   },
   {
     id: "intro-4",

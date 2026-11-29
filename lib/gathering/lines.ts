@@ -13,7 +13,7 @@ export const LINES: Record<string, string> = { ...NARRATION, ...TB_NARRATION };
 // events, or light up the whole sentence when the voice doesn't report words). Record each one as
 // public/narration/<id>.mp3, take it off this list, and add its word timings to captions.ts.
 // tests/narration.test.ts checks this list against the files.
-export const UNRECORDED = new Set(["book-1", "book-2", "intro-1", "intro-2", "intro-3", "intro-4"]);
+export const UNRECORDED = new Set(["book-1"]);
 
 export const lineText = (id: string) => LINES[id] ?? "";
 export const lineWords = (id: string) => lineText(id).split(/\s+/).filter(Boolean);
