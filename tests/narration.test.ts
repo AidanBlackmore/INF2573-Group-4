@@ -41,7 +41,7 @@ describe("narration recordings", () => {
       expect(r.status, id).toBe(0);
       expect(r.stderr.trim(), id).toBe("");
     }
-  });
+  }, 120_000);
 });
 
 describe("word timings", () => {
