@@ -18,7 +18,7 @@ Phones and the laptop never talk to each other directly. Every action goes to Su
 
 ## How a game works
 
-1. **Join The Gathering.** Open the site on the laptop. It shows the title, a QR code, the address (`inf-2573-group-4.vercel.app/join`) and a room code (like `OAK47`). Every time the page loads it opens a new room with a new code. Each phone scans the QR code, which takes it straight in (or goes to `/join` and types the code into the five boxes), then types a **name** and **what they look like** ("curly hair, round glasses, a big scarf") and taps **Draw me**. A pen-and-ink portrait is drawn from it (up to 3 tries), and once they tap **I'm in** it appears on the TV. Each player also gets a colour automatically for their name tag. With 3 or more in, the host taps **We're in** (on the TV, or on the host's phone: the first player in is the host). Anyone who joined the room but didn't finish is left out of this gathering.
+1. **Join The Gathering.** Open the site on the laptop. It shows the title, a QR code, the address (`inf-2573-group-4.vercel.app/join`) and a room code (like `OAK47`). Every time the page loads it opens a new room with a new code. Each phone scans the QR code, which takes it straight in (or goes to `/join` and types the code into the five boxes), then types a **name** (up to 20 characters) and **what they look like** ("curly hair, round glasses, a big scarf"; "no glasses" or "no beard" leaves things out) and taps **Sketch my portrait**. A pen-and-ink portrait is drawn from it. They can change the description and sketch again (4 sketches each) and tap any earlier sketch to use it instead. Once they tap **I'm in** it appears on the TV, and **Change my name or portrait** takes them back until the host taps **We're in**. Each player also gets a colour automatically for their name tag. With 3 or more in, the host taps **We're in** (on the TV, or on the host's phone: the first player in is the host). Anyone who joined the room but didn't finish is left out of this gathering.
 2. **Pick a story.** The TV becomes a full-screen story browser. Anyone can swipe on their phone (or use the arrows and thumbnails on the TV) and every screen follows, with the new story wiping in over the old one. Marlowe Manor brings rain, lightning and its music; Trapped Below has rising bubbles and its deep-water ambience. The host taps **Enter this story** to step in.
 3. **Inside Marlowe Manor**, each player picks one of six detective portraits and answers **three questions** ("What's your most irrational fear?"). Players can shuffle to a different question but must answer to continue. Answers are private and final.
 4. **Start the night** (on the TV, or on the host's phone: the first player to join gets host controls). Each phone opens a sealed envelope with its secret role: one **murderer**, everyone else **detectives**. The night starts once everyone has tapped **Got it**.
@@ -84,8 +84,17 @@ On the join screen each player describes what they look like and gets a portrait
 
 1. **Drawing:** [`app/api/portrait/route.ts`](app/api/portrait/route.ts) sends the description, wrapped in a fixed style prompt (`portraitPrompt` in [`lib/gathering/look.ts`](lib/gathering/look.ts)), to FLUX.1 schnell on **Cloudflare Workers AI's free plan**: 10,000 neurons a day, about 58 per portrait, so roughly 170 portraits a day. Past that Cloudflare refuses until midnight UTC; it never charges.
 2. **Keeping the style:** the phone turns whatever comes back into ink on old paper with a hand-drawn border ([`lib/gathering/portrait.ts`](lib/gathering/portrait.ts)), then uploads it to the `portraits` bucket in Supabase Storage (about 70 KB each; the free plan has 1 GB).
-3. **Limits:** 3 drawings per player, only while the room is joining (`use_draw` in the database).
-4. **Backup:** if Cloudflare isn't set up, is out of today's allowance or takes too long, the phone picks the closest pre-drawn portrait from [`public/portraits/`](public/portraits) by matching words (`LIBRARY` in `look.ts`). Add more drawings there, with their words in `LIBRARY`, to make the backup better.
+3. **Limits:** 4 sketches per player, only while the room is joining (`use_draw` in the database). Every sketch stays on the phone (and survives a reload), so the player picks their favourite rather than losing earlier ones.
+4. **Backup:** if Cloudflare isn't set up, is out of today's allowance or takes too long, the phone picks the closest pre-drawn portrait from [`public/portraits/`](public/portraits) by matching words (`LIBRARY` in `look.ts`). It never picks one with something the player ruled out, and prefers the right presentation. Add more drawings there, with their words, presentation and features (`has`) in `LIBRARY`, to make the backup better.
+
+### How a description becomes a prompt
+
+`readLook` and `portraitPrompt` in [`lib/gathering/look.ts`](lib/gathering/look.ts). The rules exist because FLUX has no negative prompt and draws every thing it reads, so "no glasses" puts glasses on:
+
+- **Ruled out stays out.** "no glasses", "without a beard or moustache", "glasses: none", "beard-free", "I don't wear glasses" are cut from the text and replaced with a positive phrase ("both eyes fully visible", "clean-shaven"). The ruled-out word never reaches the model. This covers glasses, facial hair, hats, hair, jewellery, make-up, tattoos, freckles, wrinkles and headphones; anything else after "no" or "not" is simply dropped.
+- **The style text names no features.** Before v3 it listed "glasses" and "facial hair", so nearly every portrait had both.
+- **No hidden defaults, only counterweights.** If the player didn't say whether they're a woman, a man or neither, one is picked evenly from a seed that's stable per player (so redraws keep the same person). Without that, the model's "person" was nearly always a man. Where facial hair isn't mentioned, men and androgynous people are drawn "clean-shaven"; where glasses and eyes aren't mentioned, "eyes clearly visible".
+- **Tests:** `npm test` runs [`lib/gathering/look.test.ts`](lib/gathering/look.test.ts). Add a case there whenever a description comes out wrong.
 
 ### Set up Cloudflare (once)
 
@@ -98,7 +107,7 @@ Without them the game still works: every player gets a pre-drawn portrait.
 
 ### Evaluating the portraits (PostHog)
 
-Each drawing is reported to PostHog as an `$ai_generation` ([`lib/gathering/observe.ts`](lib/gathering/observe.ts)), after the phone already has its answer: the full prompt, the picture, how long it took, any error, `prompt_version` (`PROMPT_VERSION` in `look.ts`) and `steps`. They show under **AI observability > Generations**, and the **Evaluations** tab scores them:
+Each drawing is reported to PostHog as an `$ai_generation` ([`lib/gathering/observe.ts`](lib/gathering/observe.ts)), after the phone already has its answer: the full prompt, the picture, how long it took, any error, `prompt_version` (`PROMPT_VERSION` in `look.ts`), `steps`, and how the description was read: `presentation` (`woman`, `man`, `androgynous`), `presentation_from` (`said` or `seed`), `features_ruled_out` and `features_asked_for`. They show under **AI observability > Generations**, and the **Evaluations** tab scores them:
 
 | Evaluation | Kind | Checks |
 |---|---|---|
@@ -132,8 +141,10 @@ PostHog records pageviews plus the events below. Every event has `screen` (`tv` 
 |---|---|---|---|
 | `room_created` | TV | The TV opens a new lobby (every page load) | |
 | `join_failed` | phone | A typed code is wrong, the room is full or already started | `error` |
-| `portrait_drawn` | phone | A player taps **Draw me** | `engine` (`ai`, `library` when Cloudflare failed, or `blocked`), `ms`, `reason`, `look_length` (never the words) |
-| `player_joined` | phone | A player sets their name and portrait | `join_method` (`qr` or `code`), `seconds_to_join`, `portrait` (`ai` or `library`) |
+| `portrait_drawn` | phone | A player taps **Sketch my portrait** (or sketches again) | `engine` (`ai`, `library` when Cloudflare failed, or `blocked`), `ms`, `reason`, `look_length` (never the words), `attempt` (1 to 4), `look_changed` (edited the description since the last sketch), `editing` (after **I'm in**) |
+| `portrait_edit_opened` | phone | A player taps **Change my name or portrait** after joining | |
+| `portrait_edited` | phone | They save the change | `sketches` (how many they made), `portrait` (`ai` or `library`) |
+| `player_joined` | phone | A player sets their name and portrait (once; later changes are `portrait_edited`) | `join_method` (`qr` or `code`), `seconds_to_join`, `portrait` (`ai` or `library`) |
 | `lobby_completed` | TV | The host taps **We're in** | `players`, `lobby_seconds` |
 | `phone_rejoined` | phone | A refreshed or relocked phone comes back into its room | |
 
@@ -235,7 +246,7 @@ First-time setup:
 ## Test checklist
 
 - [ ] Open the site. The title, a room code and a QR code appear. Scanning the QR code opens `inf-2573-group-4.vercel.app/play/CODE` and goes straight to the name step.
-- [ ] Three or four phones join, each with a name and a description. **Draw me** shows a pen-and-ink portrait within a few seconds (or a pre-drawn one with a note if Cloudflare is busy), and a rude description is refused. After **I'm in** the portraits appear on the TV without a refresh. **We're in** stays disabled until 3 are in. A phone that joined but didn't finish sees "Already started" after **We're in**.
+- [ ] Three or four phones join, each with a name and a description. **Sketch my portrait** shows a pen-and-ink portrait within a few seconds (or a pre-drawn one with a note if Cloudflare is busy), and a rude description is refused. "no glasses, no beard" gives neither. Editing the description and sketching again keeps the earlier sketch as a thumbnail you can tap. After **I'm in**, **Change my name or portrait** brings it all back. After **I'm in** the portraits appear on the TV without a refresh. **We're in** stays disabled until 3 are in. A phone that joined but didn't finish sees "Already started" after **We're in**.
 - [ ] Swipe on a phone: the TV and every phone move to the next story with the wipe. On Marlowe Manor: rain, lightning and the manor's music. On Trapped Below: bubbles and the deep-water ambience, which keeps looping. Only the host's phone (or the TV) can enter.
 - [ ] Enter Marlowe Manor. Each phone picks a portrait (a portrait someone else has is shown as taken) and answers three questions. **Start the night** stays disabled until everyone has answered.
 - [ ] Start. Each phone opens its envelope: one murderer, the rest detectives. The narrator reads the prologue. The night starts once everyone taps **Got it**.

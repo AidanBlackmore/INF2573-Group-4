@@ -13,7 +13,7 @@ import { ensureSignedIn, errorMessage, supabase } from "@/lib/supabase";
 import { Art, Avatar, KnifeSvg, Ring, Tag, colorOf, since } from "../../_ui/bits";
 import { crewPic } from "@/lib/gathering/trapped";
 import { TrappedPhone } from "./trapped";
-import { DRAWS, LOOK_MAX } from "@/lib/gathering/look";
+import { DRAWS, LOOK_MAX, NAME_MAX, hash } from "@/lib/gathering/look";
 import { LookError, drawPortrait, type Drawn } from "@/lib/gathering/portrait";
 
 export default function PhoneScreen() {
@@ -224,13 +224,15 @@ function Phone({ view, reload, left, now }: { view: View; reload: () => Promise<
   const screenKey = `${phase}:${view.room.round}`;
   const [failure, setFailure] = useState<{ on: string; msg: string } | null>(null);
   const error = failure?.on === screenKey ? failure.msg : null;
+  const meJoined = Boolean(playerOf(view, view.me)?.joined);
   const run = useCallback(
     async (fn: string, args: Record<string, unknown> = {}) => {
       setBusy(true);
       setFailure(null);
       try {
         await act(reload, fn, { p_room_id: view.room.id, ...args });
-        if (fn === "set_name_look") {
+        // Counted once: changing your name or portrait later is "portrait_edited".
+        if (fn === "set_name_look" && !meJoined) {
           let via = null;
           try {
             via = sessionStorage.getItem(JOIN_KEY);
@@ -249,7 +251,7 @@ function Phone({ view, reload, left, now }: { view: View; reload: () => Promise<
         setBusy(false);
       }
     },
-    [reload, view.room.id, view.room.phase, screenKey],
+    [reload, view.room.id, view.room.phase, screenKey, meJoined],
   );
   const ctx: Ctx = { view, left, run, busy, error };
   const me = playerOf(view, view.me);
@@ -258,7 +260,7 @@ function Phone({ view, reload, left, now }: { view: View; reload: () => Promise<
   const deepSea = phase.startsWith("tb_");
   let body: ReactNode;
   if (deepSea) body = <TrappedPhone ctx={ctx} now={now} />;
-  else if (phase === "join") body = me?.joined ? <YoureIn ctx={ctx} /> : <NameAndLook ctx={ctx} />;
+  else if (phase === "join") body = <ArriveStep ctx={ctx} />;
   else if (phase === "browse") body = <BrowsePhone ctx={ctx} />;
   else if (phase === "lobby") body = <Onboarding ctx={ctx} />;
   else if (phase === "roles") body = <Envelope ctx={ctx} />;
@@ -336,84 +338,219 @@ function RoundHead({ ctx, label }: { ctx: Ctx; label: string }) {
 
 // ---------- The Gathering: name and portrait, then the stories ----------
 
-// "Who's arriving?" A name and a few words about what you look like, drawn as a
-// pen-and-ink portrait (lib/gathering/portrait.ts). Colours are given automatically.
-function NameAndLook({ ctx }: { ctx: Ctx }) {
+// The join step: "Who's arriving?", then "You're in", from where a player can go back and change
+// their name or portrait until the host taps "We're in".
+function ArriveStep({ ctx }: { ctx: Ctx }) {
+  const me = playerOf(ctx.view, ctx.view.me);
+  const [editing, setEditing] = useState(false);
+  if (me?.joined && !editing) {
+    return (
+      <YoureIn
+        ctx={ctx}
+        onEdit={() => {
+          setEditing(true);
+          track("portrait_edit_opened", { room_id: ctx.view.room.id });
+        }}
+      />
+    );
+  }
+  return <NameAndLook ctx={ctx} editing={Boolean(me?.joined)} onDone={() => setEditing(false)} />;
+}
+
+// Everything typed and drawn on the join screen, kept on this phone so a reload, or going back
+// to edit after "I'm in", never loses a name, a description or an earlier sketch.
+type Draft = { name: string; look: string; drawings: Drawn[]; pick: number; drawnFrom: string | null };
+const draftKey = (roomId: string) => `gathering:portrait:${roomId}`;
+
+function loadDraft(view: View): Draft {
+  const me = playerOf(view, view.me);
+  let draft: Draft | null = null;
+  try {
+    const raw = localStorage.getItem(draftKey(view.room.id));
+    if (raw) draft = JSON.parse(raw) as Draft;
+  } catch {
+    // No storage (private mode): start from what the database has.
+  }
+  const saved = me?.portrait_url;
+  const base: Draft = draft ?? { name: me?.name ?? "", look: me?.look ?? "", drawings: [], pick: 0, drawnFrom: me?.look ?? null };
+  if (!Array.isArray(base.drawings)) base.drawings = [];
+  // The portrait in the database is the one in use, even if this phone forgot it.
+  if (saved) {
+    let at = base.drawings.findIndex((d) => d.url === saved);
+    if (at < 0) {
+      base.drawings = [...base.drawings, { url: saved, engine: saved.startsWith("/portraits/") ? "library" : "ai", ms: 0 }];
+      at = base.drawings.length - 1;
+    }
+    base.pick = at;
+    if (me?.name) base.name = me.name;
+  }
+  base.pick = Math.min(Math.max(0, base.pick | 0), Math.max(0, base.drawings.length - 1));
+  return base;
+}
+
+// Example descriptions, one per phone, so nobody copies the same look and every kind of person
+// is shown as normal. They also show how to leave something out.
+const LOOK_EXAMPLES = [
+  "long braids, gold hoops, a denim jacket",
+  "short grey hair, round glasses, a cardigan",
+  "shaved head, hoodie, no beard",
+  "curly hair in a bun, freckles, a big scarf",
+  "bleached buzz cut, leather jacket, nose ring",
+  "a woman with a sleek bob and red lipstick, no glasses",
+  "a man with wavy hair and a flat cap",
+];
+
+// "Who's arriving?" A name and a few words about what you look like, drawn as a pen-and-ink
+// portrait (lib/gathering/portrait.ts). Colours are given automatically. Each sketch is kept,
+// so a player can redraw, change the description, or go back to an earlier one.
+function NameAndLook({ ctx, editing, onDone }: { ctx: Ctx; editing: boolean; onDone: () => void }) {
   const { view, run, busy, error } = ctx;
-  const [name, setName] = useState("");
-  const [look, setLook] = useState("");
-  const [drawn, setDrawn] = useState<Drawn | null>(null);
+  const me = playerOf(view, view.me);
+  const [draft, setDraft] = useState<Draft>(() => loadDraft(view));
+  const { name, look, drawings, pick, drawnFrom } = draft;
+  const drawn = drawings[pick] ?? null;
   const [drawing, setDrawing] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [left, setLeft] = useState(DRAWS);
+  const [left, setLeft] = useState(me?.draws_left ?? DRAWS);
+  // Stable per player: picks a woman, a man or an androgynous person evenly when the description
+  // doesn't say, and keeps that choice across redraws (readLook in look.ts).
+  const seed = hash(view.me ?? view.room.id);
+  const example = LOOK_EXAMPLES[seed % LOOK_EXAMPLES.length];
+  const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(draftKey(view.room.id), JSON.stringify(draft));
+    } catch {
+      // Nice to have.
+    }
+  }, [draft, view.room.id]);
+
   const draw = async () => {
     setDrawing(true);
     setProblem(null);
+    const changed = drawnFrom !== null && drawnFrom.trim() !== look.trim();
     try {
-      const d = await drawPortrait(view.room.id, look);
-      // Out of drawings (the phone was reloaded, so it didn't know): keep the portrait it has,
+      const d = await drawPortrait(view.room.id, look, seed);
+      // Out of drawings (the phone was reloaded, so it didn't know): keep the sketches it has,
       // or take the closest pre-drawn one so the player is never stuck without one.
       const out = d.reason === "out of drawings";
-      if (!(out && drawn)) setDrawn(d);
+      if (!(out && drawings.length)) setDraft((p) => ({ ...p, drawings: [...p.drawings, d], pick: p.drawings.length, drawnFrom: look }));
       if (typeof d.left === "number") setLeft(d.left);
-      track("portrait_drawn", { room_id: view.room.id, engine: d.engine, ms: d.ms, reason: d.reason ?? null, look_length: look.trim().length });
+      else if (out) setLeft(0);
+      track("portrait_drawn", { room_id: view.room.id, engine: d.engine, ms: d.ms, reason: d.reason ?? null, look_length: look.trim().length, attempt: drawings.length + 1, look_changed: changed, editing });
     } catch (e) {
       const msg = e instanceof LookError ? e.message : "Something went wrong. Try again.";
       setProblem(msg);
-      track("portrait_drawn", { room_id: view.room.id, engine: "blocked", ms: 0, reason: msg, look_length: look.trim().length });
+      track("portrait_drawn", { room_id: view.room.id, engine: "blocked", ms: 0, reason: msg, look_length: look.trim().length, attempt: drawings.length + 1, look_changed: changed, editing });
     } finally {
       setDrawing(false);
     }
   };
+
+  const changed = drawings.length > 0 && (drawnFrom ?? "").trim() !== look.trim();
   const canDraw = !drawing && look.trim().length >= 3 && left > 0;
+  const drawLabel = drawing ? "Sketching…" : !drawings.length ? "Sketch my portrait" : changed ? "Sketch it with my changes" : "Try another sketch";
   return (
     <form
       className="ob look"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
-        if (drawn) void run("set_name_look", { p_name: name, p_look: look.trim(), p_portrait_url: drawn.url });
+        if (!drawn) return;
+        const ok = await run("set_name_look", { p_name: name.trim(), p_look: look.trim(), p_portrait_url: drawn.url });
+        if (ok && editing) {
+          track("portrait_edited", { room_id: view.room.id, sketches: drawings.length, portrait: drawn.engine });
+          onDone();
+        }
       }}
     >
-      <h2>Who&apos;s arriving?</h2>
+      <h2>{editing ? "Change how you arrive" : "Who's arriving?"}</h2>
       <div className={`look-card${drawing ? " drawing" : ""}${drawn ? " done" : ""}`} aria-live="polite">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {drawn && <img key={drawn.url} src={drawn.url} alt="Your portrait" />}
-        {drawing ? <span className="look-pen">Sketching…</span> : !drawn && <span className="look-empty">Describe yourself below, then tap Draw me</span>}
+        {drawing ? (
+          <span className="look-pen">Sketching…</span>
+        ) : (
+          !drawn && (
+            <span className="look-empty">
+              <b>Your portrait</b>
+              A pen-and-ink sketch of you, drawn from your description, will appear here.
+            </span>
+          )
+        )}
       </div>
+      {drawings.length > 1 && (
+        <div className="look-pick">
+          <span className="hand">Your sketches. Tap one to use it.</span>
+          <div className="look-thumbs" role="radiogroup" aria-label="Your sketches">
+            {drawings.map((d, i) => (
+              <button
+                key={d.url}
+                type="button"
+                role="radio"
+                aria-checked={i === pick}
+                aria-label={`Sketch ${i + 1}`}
+                className={i === pick ? "on" : ""}
+                onClick={() => set({ pick: i })}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={d.url} alt="" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {drawn?.engine === "library" && !drawing && (
         <p className="hand">
-          {drawn.reason === "out of drawings" ? "You've used your drawings, so here's the closest one from the sketchbook." : "The artist is busy, so here's the closest one from the sketchbook."}
+          {drawn.reason === "out of drawings" ? "You've used your sketches, so here's the closest one from the sketchbook." : "The artist is busy, so here's the closest one from the sketchbook."}
         </p>
       )}
-      <span className="p-eyebrow">Your name</span>
-      <input className="name-line" maxLength={12} aria-label="Your name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="given-name" />
-      <span className="p-eyebrow">What do you look like?</span>
+      <label className="p-eyebrow" htmlFor="join-name">Your name</label>
+      <input id="join-name" className="name-line" maxLength={NAME_MAX} value={name} onChange={(e) => set({ name: e.target.value })} autoComplete="given-name" />
+      {name.length > NAME_MAX - 5 && <span className="look-count">{name.length}/{NAME_MAX}</span>}
+      <label className="p-eyebrow" htmlFor="join-look">Describe how you look</label>
       <textarea
+        id="join-look"
         className="look-text"
         maxLength={LOOK_MAX}
         rows={3}
-        aria-label="What do you look like?"
-        placeholder="curly hair, round glasses, a big scarf"
+        placeholder={`e.g. ${example}`}
+        aria-describedby="join-look-hint"
         value={look}
-        onChange={(e) => setLook(e.target.value)}
+        onChange={(e) => set({ look: e.target.value })}
       />
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <span className="hand">Hair, face, clothes, a hat, something you carry.</span>
-        <button type="button" className="p-btn2" disabled={!canDraw} onClick={() => void draw()}>
-          {drawing ? "Drawing…" : drawn ? "Draw again" : "Draw me"}
-        </button>
-      </div>
-      {drawn && left < DRAWS && <p className="p-small">{left === 0 ? "That was your last drawing." : `${left} more ${left === 1 ? "drawing" : "drawings"} left.`}</p>}
+      <span className="hand" id="join-look-hint">
+        Hair, face, clothes, a hat, anything that&apos;s you. To leave something out, say so: &ldquo;no glasses&rdquo;, &ldquo;no beard&rdquo;.
+        {look.length > LOOK_MAX - 30 && ` ${look.length}/${LOOK_MAX}`}
+      </span>
+      <button type="button" className={`p-btn look-go${drawings.length && !changed ? " again" : ""}`} disabled={!canDraw} onClick={() => void draw()}>
+        <span aria-hidden="true">✎</span> {drawLabel}
+      </button>
+      <p className="p-small look-left">
+        {left === 0
+          ? drawings.length ? "No sketches left. Pick your favourite above." : "No sketches left."
+          : drawings.length
+            ? `${left} ${left === 1 ? "sketch" : "sketches"} left. Change your description and sketch again, or keep this one.`
+            : `You get ${left} ${left === 1 ? "sketch" : "sketches"}, and can pick your favourite.`}
+      </p>
       {(problem || error) && <div className="err">{problem ?? error}</div>}
       <div className="spacer" />
-      <button className="p-btn" type="submit" disabled={busy || drawing || !name.trim() || !drawn}>
-        I&apos;m in
-      </button>
+      <div className={editing ? "ob-row" : undefined}>
+        {editing && (
+          <button type="button" className="p-btn2" disabled={busy || drawing} onClick={onDone}>
+            Cancel
+          </button>
+        )}
+        <button className="p-btn" type="submit" disabled={busy || drawing || !name.trim() || !drawn}>
+          {editing ? "Save" : "I'm in"}
+        </button>
+      </div>
+      {!drawn && name.trim() && !drawing && <p className="p-small look-left">Sketch your portrait to continue.</p>}
     </form>
   );
 }
 
-function YoureIn({ ctx }: { ctx: Ctx }) {
+function YoureIn({ ctx, onEdit }: { ctx: Ctx; onEdit: () => void }) {
   const { view } = ctx;
   const me = playerOf(view, view.me)!;
   const n = view.players.filter((p) => p.joined).length;
@@ -435,6 +572,9 @@ function YoureIn({ ctx }: { ctx: Ctx }) {
           : `When everyone's here, ${host ? "tap “We're in”" : `${nameOf(view, view.host_player)} taps “We're in”`}.`}{" "}
         Then we pick a story together.
       </p>
+      <button type="button" className="p-btn2 look-edit" onClick={onEdit}>
+        <span aria-hidden="true">✎</span> Change my name or portrait
+      </button>
     </div>
   );
 }
