@@ -118,12 +118,13 @@ create table public.players (
   room_id uuid not null references public.rooms (id) on delete cascade,
   user_id uuid not null references auth.users (id) on delete cascade,
   -- Set on the "Who are you tonight?" step.
-  name text check (char_length(name) between 1 and 12),
+  -- Up to 20 characters (NAME_MAX in lib/gathering/look.ts).
+  name text check (char_length(name) between 1 and 20),
   -- The player's colour (1 to 6), given on joining and used for name tags everywhere.
   color int check (color between 1 and 6),
   -- What they look like, in their own words, and the portrait drawn from it:
   -- a link to the public "portraits" bucket, or a pre-drawn one in /portraits.
-  look text check (char_length(look) <= 120),
+  look text check (char_length(look) <= 160),
   portrait_url text,
   -- Portraits drawn so far (see use_draw).
   draws int not null default 0,
@@ -858,7 +859,8 @@ end;
 $$;
 
 -- The Gathering: counts a portrait drawing. Called by /api/portrait with the player's
--- session before it asks Cloudflare, so nobody can draw more than 3 or outside a
+-- session before it asks Cloudflare, so nobody can draw more than 4 (DRAWS in
+-- lib/gathering/look.ts) or outside a
 -- room that's still joining (which also protects the free daily allowance).
 create function public.use_draw(p_room_id uuid)
 returns int
@@ -876,11 +878,11 @@ begin
   if v_room.phase <> 'join' then
     raise exception 'This game has already started';
   end if;
-  if v_player.draws >= 3 then
+  if v_player.draws >= 4 then
     raise exception 'That was your last drawing, so this portrait is yours.';
   end if;
   update public.players set draws = draws + 1 where id = v_player.id;
-  return 3 - v_player.draws - 1;
+  return 4 - v_player.draws - 1;
 end;
 $$;
 
@@ -904,11 +906,11 @@ begin
   if v_room.phase <> 'join' then
     raise exception 'This game has already started';
   end if;
-  if char_length(v_name) not between 1 and 12 then
+  if char_length(v_name) not between 1 and 20 then
     raise exception 'Type your name to continue.';
   end if;
-  if char_length(v_look) > 120 then
-    raise exception 'Keep your description under 120 characters.';
+  if char_length(v_look) > 160 then
+    raise exception 'Keep your description under 160 characters.';
   end if;
   -- Only a pre-drawn portrait, or one this player uploaded to the portraits bucket.
   if not (v_url ~ '^/portraits/[a-z]+\.jpg$'
@@ -1058,7 +1060,7 @@ begin
   if v_room.phase <> 'lobby' then
     raise exception 'The game has already started';
   end if;
-  if char_length(v_name) not between 1 and 12 then
+  if char_length(v_name) not between 1 and 20 then
     raise exception 'Type your name to continue.';
   end if;
   if p_portrait is null or p_portrait not between 1 and 6 then
@@ -3225,6 +3227,9 @@ begin
     'players', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', p.id, 'name', p.name, 'color', p.color, 'joined', p.joined_at is not null, 'portrait_url', p.portrait_url,
+        -- Only your own description and drawings left, so the phone can edit your portrait.
+        'look', case when p.id = v_me.id then p.look end,
+        'draws_left', case when p.id = v_me.id then greatest(0, 4 - p.draws) end,
         'portrait', p.portrait, 'picked', p.picked, 'answered', p.answered,
         'opened', p.opened, 'ready', p.ready, 'dead', p.dead, 'dead_at', p.dead_at,
         'voted', v_room.phase = 'meeting' and exists (

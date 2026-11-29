@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { lookProblem, portraitPrompt, PROMPT_VERSION } from "@/lib/gathering/look";
+import { lookProblem, portraitPrompt, readLook, PROMPT_VERSION } from "@/lib/gathering/look";
 import { reportPortrait, type PortraitRun } from "@/lib/gathering/observe";
 
 // Draws a player's portrait with FLUX.1 schnell on Cloudflare Workers AI, on its free plan
@@ -32,7 +32,7 @@ const fail = (status: number, error: string, fallback = false, left?: number) =>
 
 export async function POST(req: Request) {
   const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-  let body: { roomId?: unknown; look?: unknown };
+  let body: { roomId?: unknown; look?: unknown; seed?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -40,6 +40,9 @@ export async function POST(req: Request) {
   }
   const roomId = typeof body.roomId === "string" ? body.roomId : "";
   const look = typeof body.look === "string" ? body.look : "";
+  // Stable per player (the phone sends a hash of its player id): picks the presentation when the
+  // description doesn't give one, so redraws keep the same person. See readLook in look.ts.
+  const seed = typeof body.seed === "number" && Number.isFinite(body.seed) ? Math.abs(Math.trunc(body.seed)) : 0;
   if (!token || !roomId) return fail(401, "Not signed in");
   const problem = lookProblem(look);
   if (problem) return fail(400, problem);
@@ -56,10 +59,11 @@ export async function POST(req: Request) {
   // portrait instead of an error it can't get past.
   if (error) return /last drawing/i.test(error.message) ? fail(429, OUT_OF_DRAWINGS, true, 0) : fail(429, error.message);
 
-  const prompt = portraitPrompt(look);
+  const prompt = portraitPrompt(look, seed);
+  const read = readLook(look, seed);
   const started = performance.now();
   const report = (r: Pick<PortraitRun, "status" | "image" | "error">) => {
-    const run = { roomId, model: MODEL, promptVersion: PROMPT_VERSION, prompt, steps: STEPS, ms: Math.round(performance.now() - started), ...r };
+    const run = { roomId, model: MODEL, promptVersion: PROMPT_VERSION, prompt, steps: STEPS, presentation: read.presentation, presentationFrom: read.presentationFrom, without: read.without, with: read.with, ms: Math.round(performance.now() - started), ...r };
     after(() => reportPortrait(run));
   };
 

@@ -21,13 +21,14 @@ const W = 420, H = 588; // 5:7, the shape of the cards in the design
 const PAPER: [number, number, number] = [233, 220, 192];
 const INK: [number, number, number] = [26, 22, 18];
 
-export async function drawPortrait(roomId: string, look: string): Promise<Drawn> {
+// `seed` should be stable for a player (a hash of their player id): see readLook in look.ts.
+export async function drawPortrait(roomId: string, look: string, seed: number): Promise<Drawn> {
   const problem = lookProblem(look);
   if (problem) throw new LookError(problem);
   const t0 = performance.now();
   const ms = () => Math.round(performance.now() - t0);
   let left: number | undefined;
-  const fallback = (reason: string): Drawn => ({ url: matchLibrary(look, roomId), engine: "library", ms: ms(), reason, left });
+  const fallback = (reason: string): Drawn => ({ url: matchLibrary(look, seed), engine: "library", ms: ms(), reason, left });
 
   const { data } = await supabase.auth.getSession();
   const session = data.session;
@@ -38,7 +39,7 @@ export async function drawPortrait(roomId: string, look: string): Promise<Drawn>
     const res = await fetch("/api/portrait", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-      body: JSON.stringify({ roomId, look }),
+      body: JSON.stringify({ roomId, look, seed }),
       signal: AbortSignal.timeout(20_000),
     });
     const json = (await res.json().catch(() => ({}))) as { image?: string; error?: string; fallback?: boolean; left?: number };
