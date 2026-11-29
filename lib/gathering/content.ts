@@ -33,11 +33,22 @@ const COMING: Omit<Story, "key"> = {
   short: "Coming soon", title: "Coming soon", tag: "Uncharted", line: "Coming soon", desc: "New worlds, same game. This timeline is still being written.",
   chips: [], bg: "", thumb: "", hue: "#ededef", ink: "#ededef", tile: "#ededef", sky: "stars", music: null, open: false, coming: true,
 };
+// Why a story can't be entered with this many players, or null if it can. Murder at Marlowe Manor
+// pairs everyone up for the locks, so it always needs an even number (4 or 6). The database checks
+// the same rule (enter_story and start_game).
+export function cantStart(st: Story, players: number): string | null {
+  if (!st.open) return null;
+  if (st.key === "marlowe" && (players % 2 !== 0 || players < 4)) {
+    return `Murder at Marlowe Manor needs an even number of players (4 or 6). You have ${players}.`;
+  }
+  return null;
+}
+
 export const STORIES: Story[] = [
   {
     key: "marlowe", short: "Marlowe Manor", title: "Murder at Marlowe Manor", tag: "Timeline 01 · 1891", line: "One of you is the murderer.",
     desc: "A storm traps everyone at Lord Fenwick's birthday dinner. By dessert, he's dead, and one of you knows why.",
-    chips: ["3–6 players", "25 min", "1 murderer"], bg: "/figma/bg-marlowe-hall.jpg", thumb: "/figma/bg-map-exterior.jpg",
+    chips: ["4 or 6 players", "25 min", "1 murderer"], bg: "/figma/bg-marlowe-hall.jpg", thumb: "/figma/bg-map-exterior.jpg",
     hue: "#c42b22", ink: "#e8d9b8", tile: "#e8d9b8", sky: "rain", music: "marlowe", open: true,
   },
   {

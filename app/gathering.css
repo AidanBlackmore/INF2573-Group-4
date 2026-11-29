@@ -420,6 +420,7 @@
 .story-info > :nth-child(1) { animation-delay: calc(var(--t) + .3s); }
 .story-info > :nth-child(3) { animation-delay: calc(var(--t) + .75s); }
 .story-info > :nth-child(4) { animation-delay: calc(var(--t) + .88s); }
+.story-info .need-even { font: 500 1rem var(--label); letter-spacing: .04em; color: #fff; background: rgba(196, 43, 34, .85); padding: 8px 14px; border-radius: 4px; }
 .story-info > :nth-child(5) { animation-delay: calc(var(--t) + 1s); }
 .story-info > .s-title { animation: none; }
 @keyframes info-in { from { opacity: 0; transform: translateX(calc(var(--dir) * 54px)); filter: blur(5px); } to { opacity: 1; transform: none; filter: none; } }

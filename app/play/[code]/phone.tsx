@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
-  FUSE_RULES, QUESTIONS, ROOM_SCENE, STORIES, WIRE_HEX, chapterOf, halfText, names, noteText, roomName,
+  FUSE_RULES, QUESTIONS, ROOM_SCENE, STORIES, WIRE_HEX, cantStart, chapterOf, halfText, names, noteText, roomName,
 } from "@/lib/gathering/content";
 import {
   TIMED, act, alive, clues, nameOf, playerOf, useAdvanceWhenDue, useGame, useSecondsLeft, useTbTick, type MyLock, type View,
@@ -102,7 +102,7 @@ function Steps({ step, code }: { step: number; code?: string }) {
   return (
     <div className="ob-head">
       <span className="steps">
-        {[0, 1, 2, 3].map((i) => (
+        {[0, 1, 2].map((i) => (
           <i key={i} className={i === step ? "on" : i < step ? "past" : ""} />
         ))}
       </span>
@@ -310,6 +310,11 @@ function Phone({ view, reload, left, now }: { view: View; reload: () => Promise<
               {host ? " · host" : ""}
             </span>
           </div>
+        )}
+        {!deepSea && me?.dead && phase !== "ended" && phase !== "tasks" && (
+          <p className="ghost-note" role="status">
+            <span>You&apos;re a ghost. You still follow the story and open locks with your partner, but you can&apos;t vote.</span>
+          </p>
         )}
         {focus === false && <LookAtTv />}
         {focus && wake > 0 && (
@@ -606,6 +611,7 @@ function BrowsePhone({ ctx }: { ctx: Ctx }) {
   const { view, run, busy } = ctx;
   const { focus, focus_dir: dir, focus_at } = view.room;
   const st = STORIES[focus] ?? STORIES[0];
+  const blocked = cantStart(st, view.players.length);
   const host = view.me === view.host_player;
   const start = useRef<{ x: number; y: number } | null>(null);
   const go = (d: number) => void run("browse_story", { p_to: (focus + d + STORIES.length) % STORIES.length, p_dir: d });
@@ -660,9 +666,10 @@ function BrowsePhone({ ctx }: { ctx: Ctx }) {
         </button>
       </div>
       <div className="spacer" />
+      {blocked && <div className="err">{blocked}</div>}
       {host ? (
         st.open ? (
-          <button className="p-btn story-go" style={{ "--hue": st.hue } as CSSProperties} disabled={busy} onClick={() => void run("enter_story")}>
+          <button className="p-btn story-go" style={{ "--hue": st.hue } as CSSProperties} disabled={busy || Boolean(blocked)} onClick={() => void run("enter_story")}>
             Enter this story
           </button>
         ) : (
@@ -677,7 +684,7 @@ function BrowsePhone({ ctx }: { ctx: Ctx }) {
   );
 }
 
-// ---------- inside Marlowe Manor: pick a detective, then three questions ----------
+// ---------- inside Marlowe Manor: three questions ----------
 
 function Onboarding({ ctx, now }: { ctx: Ctx; now: () => number }) {
   const { view, run, busy, error } = ctx;
@@ -698,48 +705,9 @@ function Onboarding({ ctx, now }: { ctx: Ctx; now: () => number }) {
       </div>
     );
   }
-  if (!me.picked) return welcomed ? <WhoAreYou ctx={ctx} /> : <ManorWelcome view={view} now={now} onDone={() => setWelcomed(true)} />;
+  // No detective to pick: everyone plays as the portrait drawn when they joined.
+  if (!welcomed) return <ManorWelcome view={view} now={now} onDone={() => setWelcomed(true)} />;
   return <Questions view={view} run={run} busy={busy} error={error} />;
-}
-
-function WhoAreYou({ ctx }: { ctx: Ctx }) {
-  const { view, run, busy, error } = ctx;
-  const me = playerOf(view, view.me)!;
-  const name = me.name ?? "";
-  const owner = (k: number) => view.players.find((o) => o.id !== me.id && o.portrait === k);
-  return (
-    <form className="ob" onSubmit={(e) => { e.preventDefault(); void run("set_identity", { p_name: name, p_portrait: me.portrait }); }}>
-      <Steps step={0} code={view.room.code} />
-      <h2>Who are you tonight?</h2>
-      <p className="p-small">
-        You&apos;re <b>{name}</b> tonight. Pick the detective you&apos;ll play.
-      </p>
-      <span className="p-eyebrow">Pick a detective</span>
-      <div className="picker">
-        {[1, 2, 3, 4, 5, 6].map((k) => {
-          const mine = me.portrait === k, o = owner(k);
-          return (
-            <button
-              key={k}
-              type="button"
-              className={`pick${mine ? " mine" : ""}${o ? " taken" : ""}`}
-              disabled={Boolean(o) || busy}
-              aria-pressed={mine}
-              onClick={() => void run("pick_portrait", { p_portrait: k })}
-            >
-              <Avatar view={view} player={o ?? me} portrait={k} size="sm" label={mine ? name || "You" : (o?.name ?? "Open")} color={mine ? colorOf(view, me.id) : o ? colorOf(view, o.id) : `var(--player-${k})`} />
-              <span className="who">{mine ? "You" : o ? "Taken" : ""}</span>
-            </button>
-          );
-        })}
-      </div>
-      {error && <div className="err">{error}</div>}
-      <div className="spacer" />
-      <button className="p-btn" type="submit" disabled={busy || !me.portrait}>
-        That&apos;s me
-      </button>
-    </form>
-  );
 }
 
 // Three random questions, kept across a refresh. Shuffle swaps one; answers are sent together at "Done".
@@ -788,7 +756,7 @@ function Questions({ view, run, busy, error }: { view: View; run: Ctx["run"]; bu
   };
   return (
     <div className="ob">
-      <Steps step={i + 1} code={view.room.code} />
+      <Steps step={i} code={view.room.code} />
       <h2>{QUESTIONS[qs[i]]}</h2>
       <p className="p-small">Only you see this. Your answer becomes a note hidden in the house.</p>
       <div className="answer-note">
@@ -1329,7 +1297,7 @@ function MeetingPhone({ ctx }: { ctx: Ctx }) {
 function HostPanel({ ctx }: { ctx: Ctx }) {
   const { view, run, busy } = ctx;
   const phase = view.room.phase;
-  const allIn = view.players.length >= 3 && view.players.every((p) => p.picked && p.answered);
+  const allIn = !cantStart(STORIES[0], view.players.length) && view.players.every((p) => p.answered);
   const next = (label: string) => (
     <button disabled={busy} onClick={() => void run("host_next", { p_phase: phase })}>
       {label}

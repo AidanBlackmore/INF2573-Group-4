@@ -271,4 +271,21 @@ export function useTbTick(view: View | null, now: () => number, reload: () => Pr
     t = setTimeout(fire, Math.max(0, due - now()) + 150 + Math.random() * 350);
     return () => clearTimeout(t);
   }, [roomId, due, version, now, reload]);
+
+  // Every crew file is in but the orders haven't gone out (the last file's call failed, or the
+  // database is older than the screens and doesn't deal by itself): the host's screens deal them.
+  // This is what used to leave a game stuck on "Waiting for your orders" for good.
+  const filed = view?.room.phase === "tb_crew" && view.players.length > 0 && view.players.every((p) => p.answered);
+  const controller = Boolean(view && isHost(view));
+  useEffect(() => {
+    if (!roomId || !filed || !controller) return;
+    let tries = 0;
+    let t: ReturnType<typeof setTimeout>;
+    const fire = () => {
+      void act(reload, "tb_start", { p_room_id: roomId }).catch(() => {});
+      if (++tries < 10) t = setTimeout(fire, 3000);
+    };
+    t = setTimeout(fire, 1500);
+    return () => clearTimeout(t);
+  }, [roomId, filed, controller, reload]);
 }

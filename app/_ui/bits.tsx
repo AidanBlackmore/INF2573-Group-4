@@ -34,11 +34,13 @@ type AvatarProps = {
 export function Avatar({ view, player, size = "sm", extra = "", label, portrait, color }: AvatarProps) {
   const dead = Boolean(player?.dead);
   const style = { "--pc": color ?? colorOf(view, player?.id), "--st": since(player?.dead_at) } as CSSProperties;
-  const pic = portrait ?? player?.portrait ?? 1;
+  // The portrait drawn when the player joined; the Figma detectives only for made-up people
+  // (the practice round passes `portrait`) or a player without a drawing.
+  const src = portrait == null && player?.portrait_url ? player.portrait_url : `/figma/av-${portrait ?? player?.portrait ?? 1}.jpg`;
   return (
     <span className={`av ${size}${dead ? " dead" : ""}${extra ? ` ${extra}` : ""}`} style={style}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={`/figma/av-${pic}.jpg`} alt="" />
+      <img src={src} alt="" />
       <b>{label ?? player?.name ?? "…"}</b>
     </span>
   );

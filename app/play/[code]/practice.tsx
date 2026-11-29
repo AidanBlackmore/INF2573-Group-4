@@ -1,6 +1,6 @@
 "use client";
 
-// Marlowe Manor's onboarding on the phone, before the player picks a detective:
+// Marlowe Manor's onboarding on the phone, before the player answers their questions:
 // 1. While the TV closes the guest book and plays the intro ("what's going on"), the phone says "Eyes on the TV".
 // 2. "Have you played before?" Yes skips ahead; no starts the practice round.
 // 3. The practice round: one hour of the night, step by step, on mock screens that look like

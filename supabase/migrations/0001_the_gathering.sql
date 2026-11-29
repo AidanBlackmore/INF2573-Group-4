@@ -10,11 +10,12 @@
 --   is drawn from that (app/api/portrait). Each player gets a colour
 --   automatically. Once everyone's in, the group browses the stories together
 --   and the host enters one.
--- - In Murder at Marlowe Manor, everyone picks a detective portrait and answers
---   three questions.
+-- - Murder at Marlowe Manor needs an even number of players (4 or 6), so
+--   everyone has a partner for the locks. Each player plays as the portrait
+--   drawn when they joined (no detective to pick) and answers three questions.
 -- - One player is secretly the murderer. Every answer becomes a note hidden in
 --   the house; the murderer's notes are the clues.
--- - Each round, players are split into pairs (a trio if odd). Each pair goes to
+-- - Each round, players (ghosts too) are split into pairs. Each pair goes to
 --   a room and opens a lock together (fuse box, charades, sketch, or two truths
 --   and a lie). Behind it is a torn note: each partner sees half.
 -- - The murderer can forge one fake note, and strike someone in even rounds.
@@ -130,7 +131,8 @@ create table public.players (
   draws int not null default 0,
   -- Set when the player taps "I'm in" (name and portrait done).
   joined_at timestamptz,
-  -- Which of the six detective portraits (1 to 6), picked inside Marlowe Manor.
+  -- One of the six stock portraits (1 to 6), given out on entering a story: only shown for a
+  -- player without a drawn portrait. "picked" is always true now (nobody picks a detective).
   portrait int check (portrait between 1 and 6),
   picked boolean not null default false,
   answered boolean not null default false,
@@ -771,6 +773,23 @@ begin
 end;
 $$;
 
+-- Murder at Marlowe Manor: an even number of players (4 or 6), so the locks always pair everyone.
+create function private.require_even(p_room_id uuid)
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
+declare
+  v_count int;
+begin
+  select count(*) into v_count from public.players where room_id = p_room_id;
+  if v_count % 2 <> 0 or v_count not between 4 and 6 then
+    raise exception 'Murder at Marlowe Manor needs an even number of players (4 or 6). You have %.', v_count;
+  end if;
+end;
+$$;
+
 -- ---------------------------------------------------------------------------
 -- Lobby
 -- ---------------------------------------------------------------------------
@@ -988,10 +1007,15 @@ begin
   if v_room.focus not in (0, 1) then
     raise exception 'This story is coming soon';
   end if;
-  -- Everyone starts with a different portrait, and can pick another.
+  -- Murder at Marlowe Manor pairs everyone up for the locks: always an even number (4 or 6).
+  if v_room.focus = 0 then
+    perform private.require_even(p_room_id);
+  end if;
+  -- Everyone gets a different stock portrait, only shown if they have no drawing. Nobody picks one:
+  -- every player plays as the portrait drawn when they joined.
   -- (Cleared first: the portraits are unique, and coming back from another story they're all taken.)
   update public.players set portrait = null where room_id = p_room_id;
-  update public.players p set portrait = pick.k, picked = false
+  update public.players p set portrait = pick.k, picked = true
   from (
     select id, row_number() over (order by random()) as k
     from public.players where room_id = p_room_id
@@ -1042,65 +1066,8 @@ begin
 end;
 $$;
 
--- Marlowe Manor, step 1: "Who are you tonight?" The detective portrait (the name is from the lobby).
-create function public.set_identity(p_room_id uuid, p_name text, p_portrait int)
-returns public.players
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_room public.rooms := private.lock_room(p_room_id);
-  v_player public.players := private.me(p_room_id);
-  v_name text := btrim(coalesce(p_name, ''));
-begin
-  if v_player.id is null then
-    raise exception 'You are not in this room';
-  end if;
-  if v_room.phase <> 'lobby' then
-    raise exception 'The game has already started';
-  end if;
-  if char_length(v_name) not between 1 and 20 then
-    raise exception 'Type your name to continue.';
-  end if;
-  if p_portrait is null or p_portrait not between 1 and 6 then
-    raise exception 'Pick a detective';
-  end if;
-  if exists (select 1 from public.players where room_id = p_room_id and id <> v_player.id and portrait = p_portrait) then
-    raise exception 'That detective is taken';
-  end if;
-  if exists (select 1 from public.players where room_id = p_room_id and id <> v_player.id and lower(name) = lower(v_name)) then
-    raise exception 'Someone here already has that name';
-  end if;
-  update public.players set name = v_name, portrait = p_portrait, picked = true where id = v_player.id returning * into v_player;
-  perform private.touch(p_room_id);
-  return v_player;
-end;
-$$;
-
--- Picking a portrait before "That's me", so everyone else sees it as taken.
-create function public.pick_portrait(p_room_id uuid, p_portrait int)
-returns void
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_room public.rooms := private.lock_room(p_room_id);
-  v_player public.players := private.me(p_room_id);
-begin
-  if v_player.id is null or v_room.phase <> 'lobby' or p_portrait not between 1 and 6 then
-    return;
-  end if;
-  if exists (select 1 from public.players where room_id = p_room_id and id <> v_player.id and portrait = p_portrait) then
-    raise exception 'That detective is taken';
-  end if;
-  update public.players set portrait = p_portrait where id = v_player.id;
-  perform private.touch(p_room_id);
-end;
-$$;
-
--- Steps 3 to 5: three answers, sent together at "Done". Final once sent.
+-- Marlowe Manor: three answers, sent together at "Done". Final once sent. (There used to be a
+-- "Who are you tonight?" detective picker first; players now keep the portrait drawn when they joined.)
 create function public.submit_answers(p_room_id uuid, p_questions text[], p_answers text[])
 returns void
 language plpgsql
@@ -1150,17 +1117,13 @@ set search_path = ''
 as $$
 declare
   v_room public.rooms := private.lock_room(p_room_id);
-  v_count int;
   v_murderer uuid;
 begin
   perform private.require_controller(v_room);
   if v_room.phase not in ('lobby', 'ended') then
     raise exception 'The game is already running';
   end if;
-  select count(*) into v_count from public.players where room_id = p_room_id;
-  if v_count not between 3 and 6 then
-    raise exception 'Needs 3 to 6 players';
-  end if;
+  perform private.require_even(p_room_id);
   if exists (select 1 from public.players where room_id = p_room_id and (name is null or not answered)) then
     raise exception 'Waiting for everyone to answer';
   end if;
@@ -1718,7 +1681,7 @@ $$;
 -- - The air clock runs from the first watch, and stops for meetings.
 --   The crew wins by voting out the saboteur. The saboteur wins if the air
 --   runs out, if they reach the surface undiscovered, or if only one crew
---   member is left. (The code still copes with no saboteur, from before.)
+--   member is left. There is always exactly one saboteur (tb_saboteur makes sure).
 
 -- Secret: one row per Trapped Below game.
 create table public.tb_games (
@@ -2028,6 +1991,7 @@ declare
   v_rooms text[] := array['engine', 'sonar', 'cargo', 'oxygen', 'torpedo', 'ballast', 'control', 'stores', 'galley', 'airlock', 'quarters'];
   v_start int;
 begin
+  perform private.tb_saboteur(p_room_id);
   select * into v_room from public.rooms where id = p_room_id;
   select * into v_game from public.tb_games where room_id = p_room_id;
   v_watch := v_room.round + 1;
@@ -2183,14 +2147,6 @@ begin
   select * into v_room from public.rooms where id = p_room_id;
   select * into v_game from public.tb_games where room_id = p_room_id;
   if private.tb_out_of_air(p_room_id) then
-    return;
-  end if;
-  if v_game.saboteur_id is null then
-    if v_room.round >= 4 then
-      perform private.tb_finish(p_room_id, 'crew', 'Four watches, and you reached the surface together.');
-    else
-      perform private.tb_start_watch(p_room_id);
-    end if;
     return;
   end if;
   perform private.tb_air_run(p_room_id, false);
@@ -2396,6 +2352,31 @@ begin
 end;
 $$;
 
+-- The one saboteur aboard: keeps the one dealt if they're still in the room, otherwise deals one now.
+-- Every game has exactly one, whatever the number of players (joining allows 3 to 6): the
+-- saboteur is a single column, so there can never be two, and this makes sure there's never none.
+create function private.tb_saboteur(p_room_id uuid)
+returns uuid
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_saboteur uuid;
+begin
+  select g.saboteur_id into v_saboteur from public.tb_games g
+  join public.players p on p.id = g.saboteur_id and p.room_id = g.room_id
+  where g.room_id = p_room_id;
+  if v_saboteur is null then
+    select id into v_saboteur from public.players where room_id = p_room_id order by random() limit 1;
+    if v_saboteur is null then
+      raise exception 'Nobody is aboard';
+    end if;
+    update public.tb_games set saboteur_id = v_saboteur where room_id = p_room_id;
+  end if;
+  return v_saboteur;
+end;
+$$;
+
 -- Deal the sealed orders: one saboteur, a fresh dive. The room is already locked by the caller.
 create function private.tb_deal(p_room_id uuid)
 returns void
@@ -2406,10 +2387,8 @@ declare
   v_saboteur uuid;
 begin
   -- Always exactly one saboteur, whatever the number of players (joining allows 3 to 6).
-  select id into v_saboteur from public.players where room_id = p_room_id order by random() limit 1;
-  if v_saboteur is null then
-    raise exception 'Nobody is aboard';
-  end if;
+  update public.tb_games set saboteur_id = null where room_id = p_room_id;
+  v_saboteur := private.tb_saboteur(p_room_id);
   delete from public.votes where room_id = p_room_id;
   delete from public.tb_repairs where room_id = p_room_id;
   delete from public.tb_facts where room_id = p_room_id;
@@ -2966,6 +2945,12 @@ begin
       end if;
       -- Everyone plays as the portrait drawn when they joined, straight into the crew file.
       perform private.set_phase(p_room_id, 'tb_crew');
+    when 'tb_crew' then
+      -- Every crew file is in: hand out the orders (the last file in normally does this itself).
+      if exists (select 1 from public.players where room_id = p_room_id and not answered) then
+        return false;
+      end if;
+      perform private.tb_deal(p_room_id);
     when 'tb_watch' then
       if private.tb_out_of_air(p_room_id) then
         return true;
@@ -3047,6 +3032,7 @@ begin
       when 'hatch' then v_game.seal_at
       else v_game.sealed_at + interval '3 seconds' end
     when 'tb_dive' then v_game.dive_at + interval '11 seconds'
+    when 'tb_crew' then case when not exists (select 1 from public.players where room_id = p_room.id and not answered) then now() end
     when 'tb_watch' then least(p_room.deadline, case when v_game.air_running then v_game.air_at end)
     when 'tb_hands' then least(p_room.deadline, case when v_game.air_running then v_game.air_at end,
       case when v_game.hands_kind = 'leak' and not v_game.hands_done

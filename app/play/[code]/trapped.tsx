@@ -253,7 +253,7 @@ function PhoneBody({ ctx, now, focus }: { ctx: Ctx; now: () => number; focus: bo
     const mine = tb.mine?.role === "saboteur";
     return (
       <LookUp text={LOOK.tb_end}>
-        <h3 className="tb-h3">{won ? (mine ? "They caught you." : "You made it.") : mine ? "You got away with it." : tb.saboteur_mode ? `It was ${nameOf(view, tb.saboteur)}.` : "The air ran out."}</h3>
+        <h3 className="tb-h3">{won ? (mine ? "They caught you." : "You made it.") : mine ? "You got away with it." : `It was ${nameOf(view, tb.saboteur)}.`}</h3>
       </LookUp>
     );
   }
@@ -483,9 +483,7 @@ function Orders({ ctx }: { ctx: Ctx }) {
           <span className="lbl">Crew</span>
           <h3>Keep the {SUB} afloat.</h3>
           <p>
-            {view.tb?.saboteur_mode
-              ? "Fix what breaks, and find the saboteur before the air runs out. Each fix turns up a clue about them. At each meeting, check the clues against what you know about each other, then vote."
-              : "No saboteur this time. Fix what breaks and keep the air up for four watches to reach the surface."}
+            Fix what breaks, and find the saboteur before the air runs out. Each fix turns up a clue about them. At each meeting, check the clues against what you know about each other, then vote.
           </p>
         </div>
       )}

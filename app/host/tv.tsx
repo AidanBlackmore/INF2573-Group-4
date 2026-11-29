@@ -4,7 +4,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { secondsSince, storyProps, track, winnerOf } from "@/lib/analytics";
 import {
-  BEATS, LOCK_NAME, MEET_PROMPTS, STORIES, TITLE, chapterOf, names, noteText, roomName, type Sky,
+  BEATS, LOCK_NAME, MEET_PROMPTS, STORIES, TITLE, cantStart, chapterOf, names, noteText, roomName, type Sky,
 } from "@/lib/gathering/content";
 import {
   TIMED, act, alive, clues, nameOf, playerOf, useAdvanceWhenDue, useGame, useSecondsLeft, useTbTick, type View,
@@ -148,7 +148,7 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
       if ((e.target as HTMLElement).closest("input, textarea, select")) return;
       if (phase === "browse" && e.key === "ArrowRight") go(view.room.focus + 1, 1);
       else if (phase === "browse" && e.key === "ArrowLeft") go(view.room.focus - 1, -1);
-      else if (phase === "browse" && e.key === "Enter" && story.open) void run("enter_story");
+      else if (phase === "browse" && e.key === "Enter" && story.open && !cantStart(story, view.players.length)) void run("enter_story");
       else if (phase === "join" && e.key === "Enter") void run("we_are_in");
     };
     addEventListener("keydown", onKey);
@@ -643,6 +643,7 @@ function Words({ text }: { text: string }) {
 function Browse({ view, busy, onGo, onEnter }: { view: View; busy: boolean; onGo: (to: number, dir: number) => void; onEnter: () => void }) {
   const { focus, focus_dir: dir, focus_at } = view.room;
   const st = STORIES[focus] ?? STORIES[0];
+  const blocked = cantStart(st, view.players.length);
   // Remember the story that was showing, so it can slide away under the new one.
   const [shown, setShown] = useState<{ cur: number; prev: number | null }>({ cur: focus, prev: null });
   if (shown.cur !== focus) setShown({ cur: focus, prev: shown.cur });
@@ -691,10 +692,11 @@ function Browse({ view, busy, onGo, onEnter }: { view: View; busy: boolean; onGo
             </div>
           )}
           {!st.coming && (
-            <button className="btn" disabled={busy || !st.open} onClick={onEnter}>
+            <button className="btn" disabled={busy || !st.open || Boolean(blocked)} onClick={onEnter}>
               {st.open ? "Enter this story" : "Coming soon"}
             </button>
           )}
+          {blocked && <p className="s-desc need-even" role="status">{blocked}</p>}
         </div>
         <div className="story-foot">
           <div className="strip">
@@ -788,23 +790,25 @@ function Intro({ beat, onSkip, onNext }: { beat: number; onSkip: () => void; onN
   );
 }
 
-// Inside Marlowe Manor: everyone picks a detective and answers three questions.
+// Inside Marlowe Manor: everyone answers three questions. Each guest plays as the portrait drawn
+// when they joined, so there is no detective to pick. The night needs an even number of guests.
 function Lobby({ view, busy, onStart }: { view: View; busy: boolean; onStart: () => void }) {
-  const waiting = view.players.filter((p) => !p.picked || !p.answered);
-  const ready = view.players.length >= 3 && waiting.length === 0;
+  const waiting = view.players.filter((p) => !p.answered);
+  const odd = cantStart(STORIES[0], view.players.length);
+  const ready = !odd && waiting.length === 0;
   return (
     <div className="lobby-grid">
       <div>
-        <span className="eyebrow">Pick your detective on your phone</span>
+        <span className="eyebrow">Answer three questions on your phone</span>
         <span className="eyebrow">Detectives ({view.players.length})</span>
         <div className="avatars">
           {view.players.map((p) => (
-            <Avatar key={p.id} view={view} player={p} size="md" extra={p.picked && p.answered ? "done" : "waiting"} />
+            <Avatar key={p.id} view={view} player={p} size="md" extra={p.answered ? "done" : "waiting"} />
           ))}
         </div>
       </div>
       <div className="panel">
-        <span className="tone">Murder mystery · 3–6 players · 20–30 min</span>
+        <span className="tone">Murder mystery · 4 or 6 players · 20–30 min</span>
         <span className="t">{TITLE}</span>
         <p>Lord Fenwick invites you to his birthday dinner at Marlowe Manor. He likes to know his guests, so he has three questions for you.</p>
         <span className="tone ink">What to do</span>
@@ -814,7 +818,7 @@ function Lobby({ view, busy, onStart }: { view: View; busy: boolean; onStart: ()
           <button className="btn" disabled={!ready || busy} onClick={onStart}>
             Start the night
           </button>
-          {waiting.length > 0 && <span className="hint">Waiting for {names(waiting.map((p) => p.name ?? "someone"))}.</span>}
+          {odd ? <span className="hint">{odd}</span> : waiting.length > 0 && <span className="hint">Waiting for {names(waiting.map((p) => p.name ?? "someone"))}.</span>}
         </div>
       </div>
     </div>

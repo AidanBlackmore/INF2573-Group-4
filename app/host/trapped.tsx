@@ -501,12 +501,8 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
         <Plate>Sealed orders</Plate>
         <div className="tb-row">
           <div className="tb-col">
-            <h2 className="tb-chapter">{tb.saboteur_mode ? "Somebody aboard is cutting the lines." : "Four watches to the surface."}</h2>
-            <p className="tb-narr">
-              {tb.saboteur_mode
-                ? "Most of you are crew. One of you is the saboteur and wants the sub to sink. Nobody else will know who."
-                : "Three of you, no saboteur. Keep the sub running for four watches and you reach the surface. Run out of air and you don't."}
-            </p>
+            <h2 className="tb-chapter">Somebody aboard is cutting the lines.</h2>
+            <p className="tb-narr">Most of you are crew. One of you is the saboteur and wants the sub to sink. Nobody else will know who.</p>
             <Steps
               steps={[
                 ["phone", "Look at your phone. Tap the porthole to read your secret orders."],
@@ -792,7 +788,7 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
     body = (
       <>
         <span className="tag">{TB_TITLE}</span>
-        <h2 className={`tb-title ${won ? "good" : "bad"}`}>{won ? "The crew wins." : tb.saboteur_mode ? "The saboteur wins." : "The air ran out."}</h2>
+        <h2 className={`tb-title ${won ? "good" : "bad"}`}>{won ? "The crew wins." : "The saboteur wins."}</h2>
         <p className="tb-narr">
           {tb.reason}
           {sab ? ` It was ${sab.name}.` : ""}

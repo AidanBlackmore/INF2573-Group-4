@@ -103,7 +103,7 @@ export function HousePlan({ view }: { view: View }) {
               return (
                 <g key={m} className={`tok${p?.dead ? " ghost" : ""}`}>
                   <rect className="tokframe" x={cx - 15} y={cy + 2} width="30" height="44" />
-                  <image href={`/figma/av-${p?.portrait ?? 1}.jpg`} x={cx - 13} y={cy + 4} width="26" height="32" preserveAspectRatio="xMidYMid slice" />
+                  <image href={p?.portrait_url ?? `/figma/av-${p?.portrait ?? 1}.jpg`} x={cx - 13} y={cy + 4} width="26" height="32" preserveAspectRatio="xMidYMid slice" />
                   <rect x={cx - 13} y={cy + 36} width="26" height="8" style={{ fill: colorOf(view, m) }} />
                   <text className="token" x={cx} y={cy + 43} textAnchor="middle">
                     {(p?.name ?? "").slice(0, 3).toUpperCase()}
