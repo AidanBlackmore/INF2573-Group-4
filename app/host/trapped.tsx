@@ -10,6 +10,7 @@ import { nameOf, playerOf, type Player, type TbRepair, type View } from "@/lib/g
 import { sound } from "@/lib/gathering/sound";
 import { BRIEF_BEATS, COMPARTMENTS, FIELDS, PIPE_PATH, PIPE_TYPE, PLACE_NAME, SUB, TB_NARRATION, TB_TITLE, beatAt, bg, drillPairs, facePic, fmtAir, type Place } from "@/lib/gathering/trapped";
 import { Caption, colorOf } from "../_ui/bits";
+import { BriefScene } from "./briefing";
 
 type Props = {
   view: View;
@@ -91,7 +92,7 @@ export function phoneFocus(view: View, id: string): boolean {
 
 // ---------- shared pieces ----------
 
-function Crew({ view, player, size = "md", note, dim }: { view: View; player: Player | undefined; size?: "sm" | "md"; note?: ReactNode; dim?: boolean }) {
+export function Crew({ view, player, size = "md", note, dim }: { view: View; player: Player | undefined; size?: "sm" | "md"; note?: ReactNode; dim?: boolean }) {
   if (!player) return null;
   return (
     <span className={`tb-mate ${size}${player.dead ? " dead" : ""}${dim ? " dim" : ""}`} style={{ "--pc": colorOf(view, player.id) } as CSSProperties}>
@@ -180,64 +181,8 @@ function Steps({ steps }: { steps: Step[] }) {
   );
 }
 
-// The picture for each card of the briefing.
-function BeatPicture({ view, id }: { view: View; id: string }) {
-  if (id === "tb-brief-open")
-    return (
-      <div className="tb-cold" style={{ backgroundImage: `url(${bg("exterior")})` }}>
-        <div className="row">
-          {view.players.map((p) => (
-            <Crew key={p.id} view={view} player={p} size="sm" />
-          ))}
-        </div>
-      </div>
-    );
-  if (id === "tb-brief-air")
-    return (
-      <span className="tb-tank big" aria-hidden="true">
-        <span className="glass">
-          <i className="drain" />
-        </span>
-      </span>
-    );
-  if (id === "tb-brief-pairs")
-    return (
-      <div className="tb-pairdemo">
-        {drillPairs(view.players).map((g, i) => (
-          <div key={i} className="pair">
-            {g.map((id) => (
-              <Crew key={id} view={view} player={playerOf(view, id)} size="sm" />
-            ))}
-            <span className="phicon" />
-          </div>
-        ))}
-      </div>
-    );
-  if (id === "tb-brief-hands")
-    return (
-      <div className="tb-pairdemo">
-        <div className="pair">
-          {view.players.map((p) => (
-            <Crew key={p.id} view={view} player={p} size="sm" />
-          ))}
-          <span className="phicon" />
-        </div>
-      </div>
-    );
-  if (id === "tb-brief-sab2")
-    return (
-      <div className="tb-sab">
-        {view.players.slice(0, 6).map((p) => (
-          <Crew key={p.id} view={view} player={p} size="sm" />
-        ))}
-        <i className="scan" />
-      </div>
-    );
-  return null;
-}
-
 // The blueprint of the sub, with the rooms that need fixing and who's in them.
-function Blueprint({ view, tour = false }: { view: View; tour?: boolean }) {
+export function Blueprint({ view, tour = false }: { view: View; tour?: boolean }) {
   const reps = view.tb?.repairs ?? [];
   const status = (key: string) => {
     if (tour) return "ok";
@@ -323,17 +268,15 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             <div className="tb-beat" key={beat}>
               <span className="tag">{TB_TITLE}</span>
               <h2 className="tb-chapter">{BRIEF_BEATS[beat].title}</h2>
-              <BeatPicture view={view} id={BRIEF_BEATS[beat].id} />
               <p className="tb-narr">{BRIEF_BEATS[beat].tick}</p>
+              <ol className="tb-progress" aria-label="How to play">
+                {BRIEF_BEATS.map((b, i) => (
+                  <li key={b.id} className={i < beat ? "done" : i === beat ? "cur" : ""} title={b.title} />
+                ))}
+                <li className="then">Then: seal the hatch</li>
+              </ol>
             </div>
-            <ol className="tb-checklist">
-              {BRIEF_BEATS.map((b, i) => (
-                <li key={b.id} className={i < beat ? "done" : i === beat ? "cur" : ""}>
-                  {b.title}
-                </li>
-              ))}
-              <li className={beat === BRIEF_BEATS.length - 1 ? "next" : ""}>Then: seal the hatch</li>
-            </ol>
+            <BriefScene view={view} id={BRIEF_BEATS[beat].id} t={age(view.room.phase_at) - BRIEF_BEATS[beat].at} />
           </div>
           <p className="tb-note">{skips ? `${skips} of ${view.players.length} want to skip. Everyone has to tap it.` : "Played before? Everyone taps “We know how to play” on their phone to skip ahead."}</p>
           <Captain id={BRIEF_BEATS[beat].id} />
