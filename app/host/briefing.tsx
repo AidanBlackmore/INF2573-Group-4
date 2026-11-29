@@ -91,7 +91,9 @@ function Air({ t }: SceneProps) {
 }
 
 // 3. Repairs in pairs: the blueprint names who goes where, then the two phones of one pair.
-function Pairs({ view, t }: SceneProps) {
+function Pairs({ view, t: secs }: SceneProps) {
+  // Timed for a 17 s card; the recording now gives it 12 s.
+  const t = secs * 1.42;
   const groups = drillPairs(view.players);
   const a = groups[0] ?? [];
   const b = groups[1];
@@ -269,7 +271,9 @@ function Saboteur({ view, t }: SceneProps) {
 }
 
 // 6. Meet, then vote: clues land on the evidence board, everyone votes on their phone, the tally.
-function Vote({ view, t }: SceneProps) {
+function Vote({ view, t: secs }: SceneProps) {
+  // Timed for a 22 s card; the recording now gives it 15 s.
+  const t = secs * 1.44;
   const players = view.players.slice(0, 5);
   const colours = ["green", "blue", "red", "blue", "yellow"];
   const suspect = players[1] ?? players[0];

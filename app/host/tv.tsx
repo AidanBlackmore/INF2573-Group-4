@@ -4,14 +4,14 @@ import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { secondsSince, storyProps, track, winnerOf } from "@/lib/analytics";
 import {
-  BEATS, LOCK_NAME, MEET_PROMPTS, NARRATION, PROLOGUE, STORIES, TITLE, chapterOf, names, noteText, roomName, type Sky,
+  BEATS, LOCK_NAME, MEET_PROMPTS, STORIES, TITLE, chapterOf, names, noteText, roomName, type Sky,
 } from "@/lib/gathering/content";
 import {
   TIMED, act, alive, clues, nameOf, playerOf, useAdvanceWhenDue, useGame, useSecondsLeft, useTbTick, type View,
 } from "@/lib/gathering/game";
 import { sound, type SoundSettings, type Track } from "@/lib/gathering/sound";
 import { ensureSignedIn, errorMessage, supabase } from "@/lib/supabase";
-import { Art, Avatar, Line, Ring, Tag, ageOf, colorOf, since } from "../_ui/bits";
+import { Art, Avatar, Line, Ring, Tag, ageOf, colorOf, since, useNarratedStep } from "../_ui/bits";
 import { HousePlan } from "../_ui/house";
 import { INTRO, bookMs, guestsOf, introAt, remember, seen } from "@/lib/gathering/onboarding";
 import { GuestBook } from "./guestbook";
@@ -82,7 +82,7 @@ export default function TvScreen({ feedbackUrl }: { feedbackUrl: string | null }
   if (fatal) {
     return (
       <div className="gathering tv-page">
-        <section className="tv" data-scene="lobby">
+        <section className="tv" data-scene="join" data-world="shell">
           <p className="big">Something went wrong.</p>
           <p className="muted">{fatal}</p>
         </section>
@@ -93,12 +93,15 @@ export default function TvScreen({ feedbackUrl }: { feedbackUrl: string | null }
     <Tv view={view} reload={reload} now={now} onNewRoom={newRoom} feedbackUrl={feedbackUrl} />
   ) : (
     <div className="gathering tv-page">
-      <section className="tv" data-scene="lobby">
+      {/* The Gathering's own dark screen while the room is made, not a story's (Marlowe's hall used to flash up here). */}
+      <section className="tv" data-scene="join" data-world="shell">
         <p className="muted">Setting up The Gathering…</p>
       </section>
     </div>
   );
 }
+
+const INTRO_IDS = INTRO.map((b) => b.id);
 
 type TvProps = { view: View; reload: () => Promise<void>; now: () => number; onNewRoom: () => void; feedbackUrl: string | null };
 
@@ -165,25 +168,33 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
   const ahead = jump.at === view.room.phase_at ? jump.ms : 0;
   const clock = entered + ahead;
   const bookOn = phase === "lobby" && clock < bookLen && seen("book", view.room.id) === null;
-  const intro = introAt(clock - bookLen);
+  const clockIntro = introAt(clock - bookLen);
+  // The beat on screen follows the clock but waits for the narrator to finish its line.
+  const introStep = useNarratedStep(INTRO_IDS, phase === "lobby" && !bookOn ? (clockIntro.done ? INTRO.length : clockIntro.beat) : 0);
+  const intro = { ...clockIntro, beat: Math.min(introStep, INTRO.length - 1), done: introStep >= INTRO.length };
   const [, setIntroSkip] = useState(0);
   const introOn = phase === "lobby" && !bookOn && !intro.done && seen("intro", view.room.id) === null;
   const skipBook = () => {
+    sound().stop();
     remember("book", view.room.id, "skipped");
     setJump({ at: view.room.phase_at, ms: ahead + Math.max(0, bookLen - clock) + 30 });
   };
   const skipIntro = () => {
+    sound().stop();
     remember("intro", view.room.id, "skipped");
     track("marlowe_intro_skipped", { room_id: view.room.id, story: "marlowe", beat: intro.beat + 1 });
     setIntroSkip((n) => n + 1);
   };
   const nextBeat = () => {
+    // Next: stop the line being read. If the clock is already past this beat, that's all it takes.
+    sound().stop();
+    if (introStep < clockIntro.beat) return;
     if (intro.beat === INTRO.length - 1) {
       remember("intro", view.room.id, "watched");
       setIntroSkip((n) => n + 1);
       return;
     }
-    const left = (1 - intro.frac) * INTRO[intro.beat].secs * 1000;
+    const left = (1 - clockIntro.frac) * INTRO[clockIntro.beat].secs * 1000;
     setJump({ at: view.room.phase_at, ms: ahead + Math.ceil(left) + 30 });
   };
   useEffect(() => {
@@ -236,7 +247,7 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
     <div className="gathering tv-page">
       <SoundBar onNewRoom={() => { abandon("new_room"); onNewRoom(); }} />
       <section className={`tv${entered >= 1800 && entered < 3300 ? " arrive" : ""}`} data-scene={scene} data-world={world} ref={tv} aria-label="Shared TV screen">
-        {deepSea && trapped.place && <TbBackdrop place={trapped.place} low={trapped.low} />}
+        {deepSea && trapped.place && <TbBackdrop place={trapped.place} low={trapped.low} dark={trapped.dark} />}
         <Weather ref={weather} sky={sky} />
         {world === "marlowe" && (
           <div className="tv-head">
@@ -287,14 +298,15 @@ function SoundBar({ onNewRoom }: { onNewRoom: () => void }) {
       <button className="tool" aria-pressed={s.effects} onClick={() => set({ effects: !s.effects })}>
         {s.effects ? "Effects on" : "Effects off"}
       </button>
-      {/* Mute silences everything the TV plays (music, narrator, effects); the slider is the master volume for all of it. */}
-      <button className={`tool mute${s.muted ? " is-muted" : ""}`} aria-pressed={s.muted} aria-label={s.muted ? "Sound is muted. Unmute" : "Mute all sound"} onClick={() => set({ muted: !s.muted })}>
+      {/* Mute silences everything the TV plays (music, narrator, effects) and pauses the narrator mid-line;
+          unmuting carries on from the same word. The slider is the master volume for all of it. */}
+      <button className={`tool mute${s.muted ? " is-muted" : ""}`} aria-pressed={s.muted} aria-label={s.muted ? "Muted. Unmute" : "Mute all sound"} onClick={() => set({ muted: !s.muted })}>
         <SpeakerIcon off={s.muted || s.volume === 0} />
-        {s.muted ? "Muted: tap to unmute" : "Mute"}
+        {s.muted ? "Muted" : "Mute"}
       </button>
       <label className={`vol${s.muted ? " is-muted" : ""}`}>
         <span>Volume</span>
-        <input type="range" min={0} max={100} step={5} value={s.volume} aria-label="Volume for music, narrator and effects" onInput={(e) => set({ volume: +e.currentTarget.value, muted: false })} onChange={(e) => set({ volume: +e.target.value, muted: false })} />
+        <input type="range" min={0} max={100} step={5} value={s.volume} aria-label="Volume for music, narrator and effects" onChange={(e) => set({ volume: +e.target.value, muted: false })} />
         <output>{s.muted ? "muted" : `${s.volume}%`}</output>
       </label>
       <button
@@ -579,7 +591,7 @@ function Join({ view, busy, onGo }: { view: View; busy: boolean; onGo: () => voi
                 <figure key={p.id} className="guest" style={{ "--pc": colorOf(view, p.id), animationDelay: `${i * 0.05}s` } as CSSProperties}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={p.portrait_url} alt="" />
-                  <figcaption>{p.name}</figcaption>
+                  <figcaption><span>{p.name}</span></figcaption>
                 </figure>
               ) : (
                 <Tag key={p.id} view={view} player={p} style={{ animationDelay: `${i * 0.05}s` }} />
@@ -751,7 +763,7 @@ function Intro({ beat, onSkip, onNext }: { beat: number; onSkip: () => void; onN
         <div>
           <span className="intro-kicker">{b.eyebrow}</span>
           <p className="chapter">{b.title}</p>
-          <Line id={b.id} text={b.text} />
+          <Line id={b.id} />
           <div className="intro-dots" aria-label={`Part ${beat + 1} of ${INTRO.length}`}>
             {INTRO.map((x, i) => (
               <i key={x.id} className={i < beat ? "past" : i === beat ? "on" : ""} style={i === beat ? ({ "--secs": `${x.secs}s` } as CSSProperties) : undefined} />
@@ -816,7 +828,7 @@ function Roles({ view }: { view: View }) {
       <div className="tv-grid">
         <div>
           <p className="chapter">{TITLE}</p>
-          <Line id="prologue" text={PROLOGUE} />
+          <Line id="prologue" />
         </div>
         <div>
           <p className="todo">
@@ -845,7 +857,7 @@ function Tasks({ view, busy, onNext }: ScreenProps) {
       <div className="tv-grid">
         <div>
           <p className="chapter">{c.title}</p>
-          <Line id={`round-${Math.min(view.room.round, 6)}`} text={c.text} />
+          <Line id={`round-${Math.min(view.room.round, 6)}`} />
           <p className="todo">
             <b>What to do:</b> go to your room with your partner. Open the lock together, then bring the note to the meeting.
           </p>
@@ -936,7 +948,7 @@ function Quiet({ view, busy, onNext }: ScreenProps) {
       <div className="tv-grid">
         <div>
           <p className="chapter">No murderer&apos;s notes tonight</p>
-          <Line id="quiet" text="The house is quiet. Nobody points a finger yet." />
+          <Line id="quiet" />
           <p className="todo">
             <b>No vote this round.</b> Keep searching.
           </p>
@@ -961,7 +973,7 @@ function Discuss({ view, busy, onNext }: ScreenProps) {
   return (
     <>
       <span className="eyebrow">Round {view.room.round} · The Grand Hall</span>
-      {view.report ? <Line id="scream" text={NARRATION.scream} /> : <Line id="gather" text={NARRATION.gather} />}
+      {view.report ? <Line id="scream" /> : <Line id="gather" />}
       <ReportLine view={view} />
       <p className="chapter">Who do you think this describes?</p>
       <div className="tv-grid">
@@ -993,7 +1005,7 @@ function Discuss({ view, busy, onNext }: ScreenProps) {
               {!fresh && <p className="muted">No new murderer&apos;s notes this round. Here&apos;s what you have.</p>}
             </>
           ) : (
-            <Line id="no-clues" text={NARRATION["no-clues"]} />
+            <Line id="no-clues" />
           )}
         </div>
         <div>
@@ -1018,7 +1030,7 @@ function Meeting({ view, busy, onNext }: ScreenProps) {
     <>
       <span className="eyebrow">Round {view.room.round} · The Grand Hall</span>
       <ReportLine view={view} />
-      <Line id="meeting" text={NARRATION.meeting} />
+      <Line id="meeting" />
       <div className="tv-grid">
         <div>
           <FoundThisRound view={view} />
@@ -1103,7 +1115,7 @@ function Revealed({ view, busy, onNext }: ScreenProps) {
   return (
     <>
       <span className="eyebrow">Round {view.room.round} · The vote</span>
-      <Line id={said} text={NARRATION[said]} />
+      <Line id={said} />
       <div className="tv-grid">
         <div>
           {ej ? (
@@ -1137,7 +1149,7 @@ function Ended({ view, busy, onReplay, onAnother, feedbackUrl }: { view: View; b
   return (
     <>
       <span className="eyebrow">The end of {TITLE}</span>
-      <Line id={said} text={NARRATION[said]} />
+      <Line id={said} />
       <div className="tv-grid">
         <div>
           <p className={`big ${won ? "win" : "lose"}`} style={{ fontSize: "clamp(1.8rem,4vw,2.8rem)" }}>

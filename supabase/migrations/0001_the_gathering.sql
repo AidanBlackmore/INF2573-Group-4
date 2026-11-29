@@ -118,12 +118,13 @@ create table public.players (
   room_id uuid not null references public.rooms (id) on delete cascade,
   user_id uuid not null references auth.users (id) on delete cascade,
   -- Set on the "Who are you tonight?" step.
-  name text check (char_length(name) between 1 and 12),
+  -- Up to 20 characters (NAME_MAX in lib/gathering/look.ts).
+  name text check (char_length(name) between 1 and 20),
   -- The player's colour (1 to 6), given on joining and used for name tags everywhere.
   color int check (color between 1 and 6),
   -- What they look like, in their own words, and the portrait drawn from it:
   -- a link to the public "portraits" bucket, or a pre-drawn one in /portraits.
-  look text check (char_length(look) <= 120),
+  look text check (char_length(look) <= 160),
   portrait_url text,
   -- Portraits drawn so far (see use_draw).
   draws int not null default 0,
@@ -858,7 +859,8 @@ end;
 $$;
 
 -- The Gathering: counts a portrait drawing. Called by /api/portrait with the player's
--- session before it asks Cloudflare, so nobody can draw more than 3 or outside a
+-- session before it asks Cloudflare, so nobody can draw more than 4 (DRAWS in
+-- lib/gathering/look.ts) or outside a
 -- room that's still joining (which also protects the free daily allowance).
 create function public.use_draw(p_room_id uuid)
 returns int
@@ -876,11 +878,11 @@ begin
   if v_room.phase <> 'join' then
     raise exception 'This game has already started';
   end if;
-  if v_player.draws >= 3 then
+  if v_player.draws >= 4 then
     raise exception 'That was your last drawing, so this portrait is yours.';
   end if;
   update public.players set draws = draws + 1 where id = v_player.id;
-  return 3 - v_player.draws - 1;
+  return 4 - v_player.draws - 1;
 end;
 $$;
 
@@ -904,11 +906,11 @@ begin
   if v_room.phase <> 'join' then
     raise exception 'This game has already started';
   end if;
-  if char_length(v_name) not between 1 and 12 then
+  if char_length(v_name) not between 1 and 20 then
     raise exception 'Type your name to continue.';
   end if;
-  if char_length(v_look) > 120 then
-    raise exception 'Keep your description under 120 characters.';
+  if char_length(v_look) > 160 then
+    raise exception 'Keep your description under 160 characters.';
   end if;
   -- Only a pre-drawn portrait, or one this player uploaded to the portraits bucket.
   if not (v_url ~ '^/portraits/[a-z]+\.jpg$'
@@ -1058,7 +1060,7 @@ begin
   if v_room.phase <> 'lobby' then
     raise exception 'The game has already started';
   end if;
-  if char_length(v_name) not between 1 and 12 then
+  if char_length(v_name) not between 1 and 20 then
     raise exception 'Type your name to continue.';
   end if;
   if p_portrait is null or p_portrait not between 1 and 6 then
@@ -1849,7 +1851,7 @@ returns int
 language sql
 immutable
 set search_path = ''
-as $$ select 96 $$;
+as $$ select 76 $$;
 
 -- Air left right now, in seconds.
 create function private.tb_air(p_game public.tb_games)
@@ -2014,18 +2016,22 @@ declare
   v_kind text;
   v_lead uuid;
   v_target uuid;
-  v_wires int := 0;
-  v_guides int := 0;
   v_opts jsonb;
   v_struck int;
   v_hint jsonb;
   v_crew public.tb_crew;
   v_watch int;
   v_real text;
+  -- Every compartment on the blueprint, in an order that hops around the sub. Each repair takes the
+  -- next one along from a starting point that differs per dive, so over four watches the crew works
+  -- all over the boat instead of the same two rooms.
+  v_rooms text[] := array['engine', 'sonar', 'cargo', 'oxygen', 'torpedo', 'ballast', 'control', 'stores', 'galley', 'airlock', 'quarters'];
+  v_start int;
 begin
   select * into v_room from public.rooms where id = p_room_id;
   select * into v_game from public.tb_games where room_id = p_room_id;
   v_watch := v_room.round + 1;
+  v_start := abs(hashtext(p_room_id::text || coalesce(v_game.started_at::text, ''))::bigint) % array_length(v_rooms, 1);
 
   -- Everyone repairs, ghosts too.
   select array_agg(id order by random()) into v_order from public.players where room_id = p_room_id;
@@ -2095,10 +2101,8 @@ begin
     end if;
     insert into public.tb_repairs (room_id, watch, idx, kind, members, lead, target, place, options, struck, hint)
     values (p_room_id, v_watch, v_i, v_kind, v_members, v_lead, v_target,
-            case when v_kind = 'wires' then (array['engine', 'control', 'sonar'])[1 + v_wires % 3]
-                 else (array['oxygen', 'galley', 'quarters'])[1 + v_guides % 3] end,
+            v_rooms[1 + (v_start + (v_watch - 1) * v_groups + v_i) % array_length(v_rooms, 1)],
             v_opts, v_struck, v_hint);
-    if v_kind = 'wires' then v_wires := v_wires + 1; else v_guides := v_guides + 1; end if;
   end loop;
 
   update public.tb_games set bolt_report = null, result = null, hands_kind = null, hands_done = false, hands_ok = null,
@@ -2383,35 +2387,29 @@ begin
   insert into public.tb_crew (player_id, room_id, colour, num, bring, deep_q, deep_a)
   values (v_me.id, p_room_id, p_colour, p_num, btrim(p_bring), btrim(p_deep_q), btrim(p_deep_a));
   update public.players set answered = true where id = v_me.id;
-  perform private.touch(p_room_id);
+  -- The last crew file in: hand out the orders straight away, nobody has to press anything.
+  if not exists (select 1 from public.players where room_id = p_room_id and not answered) then
+    perform private.tb_deal(p_room_id);
+  else
+    perform private.touch(p_room_id);
+  end if;
 end;
 $$;
 
--- "Seal the orders": deal roles (and "Play again" from the end: same crew files, new roles).
-create function public.tb_start(p_room_id uuid)
+-- Deal the sealed orders: one saboteur, a fresh dive. The room is already locked by the caller.
+create function private.tb_deal(p_room_id uuid)
 returns void
 language plpgsql
-security definer
 set search_path = ''
 as $$
 declare
-  v_room public.rooms := private.lock_room(p_room_id);
-  v_n int;
   v_saboteur uuid;
 begin
-  perform private.require_controller(v_room);
-  if v_room.phase not in ('tb_crew', 'tb_end') then
-    return;
-  end if;
-  select count(*) into v_n from public.players where room_id = p_room_id;
-  if exists (select 1 from public.players where room_id = p_room_id and not answered) then
-    raise exception 'Waiting for everyone''s crew file';
-  end if;
   -- Always exactly one saboteur, whatever the number of players (joining allows 3 to 6).
-  if v_n = 0 then
+  select id into v_saboteur from public.players where room_id = p_room_id order by random() limit 1;
+  if v_saboteur is null then
     raise exception 'Nobody is aboard';
   end if;
-  select id into v_saboteur from public.players where room_id = p_room_id order by random() limit 1;
   delete from public.votes where room_id = p_room_id;
   delete from public.tb_repairs where room_id = p_room_id;
   delete from public.tb_facts where room_id = p_room_id;
@@ -2422,6 +2420,28 @@ begin
   update public.players set opened = false, ready = false, dead = null, dead_at = null where room_id = p_room_id;
   update public.rooms set round = 0 where id = p_room_id;
   perform private.set_phase(p_room_id, 'tb_orders');
+end;
+$$;
+
+-- "Play again" from the end: same crew files, new roles. (From the crew file the orders go out by
+-- themselves once everyone has filed; this is kept for that too, in case a screen asks first.)
+create function public.tb_start(p_room_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_room public.rooms := private.lock_room(p_room_id);
+begin
+  perform private.require_controller(v_room);
+  if v_room.phase not in ('tb_crew', 'tb_end') then
+    return;
+  end if;
+  if exists (select 1 from public.players where room_id = p_room_id and not answered) then
+    raise exception 'Waiting for everyone''s crew file';
+  end if;
+  perform private.tb_deal(p_room_id);
 end;
 $$;
 
@@ -2941,7 +2961,7 @@ begin
       end if;
       perform private.touch(p_room_id);
     when 'tb_dive' then
-      if v_game.dive_at is null or v_game.dive_at > now() - interval '8 seconds' then
+      if v_game.dive_at is null or v_game.dive_at > now() - interval '11 seconds' then
         return false;
       end if;
       -- Everyone plays as the portrait drawn when they joined, straight into the crew file.
@@ -3026,7 +3046,7 @@ begin
       when 'talk' then p_room.phase_at + make_interval(secs => private.tb_brief_secs())
       when 'hatch' then v_game.seal_at
       else v_game.sealed_at + interval '3 seconds' end
-    when 'tb_dive' then v_game.dive_at + interval '8 seconds'
+    when 'tb_dive' then v_game.dive_at + interval '11 seconds'
     when 'tb_watch' then least(p_room.deadline, case when v_game.air_running then v_game.air_at end)
     when 'tb_hands' then least(p_room.deadline, case when v_game.air_running then v_game.air_at end,
       case when v_game.hands_kind = 'leak' and not v_game.hands_done
@@ -3207,6 +3227,9 @@ begin
     'players', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', p.id, 'name', p.name, 'color', p.color, 'joined', p.joined_at is not null, 'portrait_url', p.portrait_url,
+        -- Only your own description and drawings left, so the phone can edit your portrait.
+        'look', case when p.id = v_me.id then p.look end,
+        'draws_left', case when p.id = v_me.id then greatest(0, 4 - p.draws) end,
         'portrait', p.portrait, 'picked', p.picked, 'answered', p.answered,
         'opened', p.opened, 'ready', p.ready, 'dead', p.dead, 'dead_at', p.dead_at,
         'voted', v_room.phase = 'meeting' and exists (

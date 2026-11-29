@@ -18,10 +18,10 @@ Phones and the laptop never talk to each other directly. Every action goes to Su
 
 ## How a game works
 
-1. **Join The Gathering.** Open the site on the laptop. It shows the title, a QR code, the address (`the-gatheringg.vercel.app/join`) and a room code (like `OAK47`). Every time the page loads it opens a new room with a new code. Each phone scans the QR code, which takes it straight in (or goes to `/join` and types the code into the five boxes), then types a **name** and **what they look like** ("curly hair, round glasses, a big scarf") and taps **Draw me**. A pen-and-ink portrait is drawn from it (up to 3 tries), and once they tap **I'm in** it appears on the TV. Each player also gets a colour automatically for their name tag. With 3 or more in, the host taps **We're in** (on the TV, or on the host's phone: the first player in is the host). Anyone who joined the room but didn't finish is left out of this gathering.
+1. **Join The Gathering.** Open the site on the laptop. It shows the title, a QR code, the address (`the-gatheringg.vercel.app/join`) and a room code (like `OAK47`). Every time the page loads it opens a new room with a new code. Each phone scans the QR code, which takes it straight in (or goes to `/join` and types the code into the five boxes), then types a **name** (up to 20 characters) and **what they look like** ("curly hair, round glasses, a big scarf"; "no glasses" or "no beard" leaves things out) and taps **Sketch my portrait**. A pen-and-ink portrait is drawn from it. They can change the description and sketch again (4 sketches each) and tap any earlier sketch to use it instead. Once they tap **I'm in** it appears on the TV, and **Change my name or portrait** takes them back until the host taps **We're in**. Each player also gets a colour automatically for their name tag. With 3 or more in, the host taps **We're in** (on the TV, or on the host's phone: the first player in is the host). Anyone who joined the room but didn't finish is left out of this gathering.
 2. **Pick a story.** The TV becomes a full-screen story browser. Anyone can swipe on their phone (or use the arrows and thumbnails on the TV) and every screen follows, with the new story wiping in over the old one. Marlowe Manor brings rain, lightning and its music; Trapped Below has rising bubbles and its deep-water ambience. The host taps **Enter this story** to step in.
 3. **Stepping into Marlowe Manor**, the first thing is the **guest book** on the TV ([`app/host/guestbook.tsx`](app/host/guestbook.tsx)). Lord Fenwick's visitors' book opens and its pages flutter past; a quill writes each guest's name (as typed when they joined) into the book, one handwriting font per guest, beside their portrait and an arrival time. Then the pages flutter back, the book shuts, slides to the middle and is sealed with wax. It runs on a fixed timetable (about 6.5 s, plus 2.9 s per guest, plus 7.4 s to close), so it needs no database; the TV can **Skip** it. Phones show "Eyes on the TV" meanwhile.
-   Then the TV plays a short **intro** (four beats, about 45 seconds, read by the narrator): the storm and the dinner, the murder, how your answers become the clues, and how you catch the murderer. Phones show "Eyes on the TV" meanwhile. The TV has **Next** (the next beat) and **Skip intro**; a phone carries on by itself when the intro would end, or with **Done on the TV? Continue**.
+   Then the TV plays a short **intro** (four beats, about 42 seconds, read by the narrator): the storm and the dinner, the murder, how your answers become the clues, and how you catch the murderer. Phones show "Eyes on the TV" meanwhile. The TV has **Next** (the next beat) and **Skip intro**; a phone carries on by itself when the intro would end, or with **Done on the TV? Continue**.
    Then each phone offers a **practice round** (**Start practice** or **I know how to play**). Players who know how go straight on. New players get a **practice round** on their phone, under a minute: one round in seven glances on mock screens (open your role, see you're a detective, the four partner locks that come later in one line each, cut a fuse-box wire, your half of a clue about the murder with your partner holding the other half, vote, done). Each step is a spotlight and one short line; steps with something to do wait for you to do it, the rest move on by themselves. Nothing in it is saved and nobody else sees it; it can be skipped at any point. Both are remembered per room, so coming back to the manor doesn't repeat them. No database changes: see [`lib/gathering/onboarding.ts`](lib/gathering/onboarding.ts) and [`app/play/[code]/practice.tsx`](app/play/[code]/practice.tsx).
 4. **Inside Marlowe Manor**, each player picks one of six detective portraits and answers **three questions** ("What's your most irrational fear?"). Players can shuffle to a different question but must answer to continue. Answers are private and final.
 5. **Start the night** (on the TV, or on the host's phone: the first player to join gets host controls). Each phone opens a sealed envelope with its secret role: one **murderer**, everyone else **detectives**. The night starts once everyone has tapped **Got it**.
@@ -49,20 +49,20 @@ Captions follow the captain word by word (the spoken word lights up). The TV's s
 
 1. **How to play.** The captain explains the game one card at a time (with a checklist of what's been covered): air is the time limit, repairs in pairs (find your name on the TV, look at your phone, talk), all hands (everyone on their phone), one saboteur (secret orders after the crew file), meet and vote, and how it ends. Phones stay dark. If **all** players tap **We know how to play**, it skips ahead.
 2. **Seal the hatch.** Everyone presses and holds their bolt on their phone at the same time for 3 seconds. The TV groups the bolts in drill pairs (a trio if odd), the way the watches will pair people up. If anyone lets go early, the bolt clunks loose and they try again: nothing is lost. After two slips the captain counts them in.
-3. **Dim the lights.** The TV asks the room to turn the lights down; the host taps **Lights are down. Dive.** The sub sinks to 412 m.
-4. **Crew file.** Everyone plays as the portrait drawn when they joined. Each phone answers four light get-to-know questions (nothing personal or painful), and each says what it's for: a favourite colour (one of six wire colours), how spicy they like food (1 to 9), what they'd bring on a submarine for a week, and one question picked from a bank (comfort food, dream holiday, karaoke song...; shuffle for another). The host taps **Hand out the orders**.
+3. **Dim the lights.** The TV asks the room to turn the lights down; the host taps **Lights are down. Dive.** The sub sinks to 412 m while the room on the TV fades to black (about 11 s, so the captain finishes his line).
+4. **Crew file.** Everyone plays as the portrait drawn when they joined. Each phone answers four light get-to-know questions (nothing personal or painful), and each says what it's for: a favourite colour (one of six wire colours), how spicy they like food (1 to 9), what they'd bring on a submarine for a week, and one question picked from a bank (comfort food, dream holiday, karaoke song...; shuffle for another). Once everyone has filed, the orders go out by themselves (no button).
 5. **Sealed orders.** Each phone unscrews a porthole to read its orders. One player is always the **saboteur** (3 to 6 players).
-6. **Four watches.** The air clock (8:00 to start, the tank holds 10:00) runs during watches. Pairs (a trio if odd) each get a repair. Every repair is about a crewmate (the "target"), chosen from outside the pair when there is one, so it tests how well you know each other. You can ask the target across the room, but the saboteur may lie.
-   - **Wires** (engine, control, sonar rooms): the manual phone names the target and gives two hints from the crew file ("not red or white", "the number is odd"). The panel phone has six wires and a keypad, but doesn't know whose they are. Cut the target's favourite colour and enter their spice level. A wrong restart costs 0:10 and says how many of the two were right; after three, the repair fails.
-   - **Oxygen bay** (also galley, quarters): both phones see a question about the target ("What would Maya bring?" in watches 1 and 2, their last answer in 3 and 4). The controls phone has five answers to that same question: the target's, other crewmates' answers from outside the pair (never the pair's own, which they'd rule out at once), and decoys written for that question (`tb_decoys` in the SQL, one list per question in `DEEP_QUESTIONS`). The log phone rules one decoy out. A wrong press costs 0:15 and crosses it out; two wrong and the repair fails, so a blind guess works only half the time.
+6. **Four watches.** The air clock (8:00 to start, the tank holds 10:00) runs during watches. Pairs (a trio if odd) each get a repair, in a compartment of the sub: the repairs move around all 11 on the blueprint (engine, sonar, cargo, oxygen, torpedo, ballast, control, stores, galley, airlock, quarters), starting somewhere different each dive. Every repair is about a crewmate (the "target"), chosen from outside the pair when there is one, so it tests how well you know each other. You can ask the target across the room, but the saboteur may lie.
+   - **Wires** (any room; the button names that room's job, e.g. "Restart the freezer" in the stores): the manual phone names the target and gives two hints from the crew file ("not red or white", "the number is odd"). The panel phone has six wires and a keypad, but doesn't know whose they are. Cut the target's favourite colour and enter their spice level. A wrong restart costs 0:10 and says how many of the two were right; after three, the repair fails.
+   - **Answers** (any room, e.g. "Freezer override"; it was always the oxygen bay): both phones see a question about the target ("What would Maya bring?" in watches 1 and 2, their last answer in 3 and 4). The controls phone has five answers to that same question: the target's, other crewmates' answers from outside the pair (never the pair's own, which they'd rule out at once), and decoys written for that question (`tb_decoys` in the SQL, one list per question in `DEEP_QUESTIONS`). The log phone rules one decoy out. A wrong press costs 0:15 and crosses it out; two wrong and the repair fails, so a blind guess works only half the time.
    - A fix adds air (2 minutes a watch, shared across the pairs; a watch and its emergency take about 3, so a perfect watch roughly breaks even), climbs toward the surface, and puts the target's checked answers on the **evidence board**.
-7. **All hands** after watches 1 to 3:
+7. **All hands** after watches 1 to 3 (always in this order: the identity check after watch 1, the pipes after watch 2, the hull breach after watch 3):
    - **Identity check:** security has cleared one crewmate but scrambled the name; the TV and phones show their crew file ("My favourite colour is green. I like my food 4 out of 9 spicy..."). The owner's phone says "This is your file": they keep a straight face and don't guess. Everyone else picks a name on their phone (no asking); if most are right, that person is **cleared** and their answers go on the evidence board. It's never the saboteur's file. The TV only shows how many have guessed, so the owner isn't given away as the one who never taps.
    - **Ballast pipes:** make one path from the sea intake to the tank. The TV shows the real pipes, with a phone icon by each row naming who turns it and whose phone has its map. Each phone shows how one row should look and has the valves for another row.
    - **Hull breach:** each phone has a job (shake to pump, blow into the microphone, hold the phone flat, or hold the hatch; the screen works too). Get the water to 0% before it reaches 100%.
    Each success adds a minute of air.
 8. **The saboteur** can lie about anyone's answers, fail a repair on purpose, and once a watch **loosen a bolt** (a system fails at the start of the next watch: −0:30).
-9. **Crew meeting:** the air clock stops. The TV shows the **evidence board**: clues about the saboteur on top (the first fix of each watch turns up one of their crew file answers), and every checked answer for each player below. A checked answer that doesn't match the saboteur's is struck through and that person is marked **Ruled out**; identity checks mark people **Cleared**. The group talks, then votes on their phones. The wrong person in the airlock costs a minute of air; they keep repairing but can't vote.
+9. **Crew meeting:** the air clock stops. The TV shows the **evidence board**: clues about the saboteur on top (the first fix of each watch turns up one of their crew file answers), and every checked answer for each player below. A checked answer that doesn't match the saboteur's is struck through and that person is marked **Ruled out**; identity checks mark people **Cleared**. The group talks, then votes on their phones. Voting out the wrong person (off the sub, through the airlock) costs a minute of air; they keep repairing but can't vote.
 10. **The end.** The crew wins by voting out the saboteur. The saboteur wins if the air runs out, only one crew member is left, or they reach the surface undiscovered. The TV shows everyone's crew file. **Play again** deals new orders with the same crew files; **Choose another story** goes back to the browser.
 
 Sound: the deep-water ambience loops all game. Each room of the sub has its own sound (made in the browser), on the TV and quietly on each phone. Hull creaks nudge the screen, breakdowns shake it, and a heartbeat starts when the air drops under 1:30. Phones vibrate rarely (Android only): a breakdown in your room and the air dropping low.
@@ -80,7 +80,7 @@ Sound: the deep-water ambience loops all game. Each room of the sub has its own 
   - `public/audio/deep.mp3`: Trapped Below's deep-water ambience. It plays on its page in the story browser and all game inside the story, under the captain.
   - `public/trapped/`: Trapped Below's art: `bg/` (the rooms of the sub), `crew/` (the six crew portraits), `kit/` (brass and steel buttons, panels, the air tank, the porthole) and `sub.webp` (the blueprint).
   - Both loop by crossfading the end of the track into the start. Switching stories fades one out and the other in.
-  - `public/narration/<line>.mp3`: the narrator (ElevenLabs, "Harry"). One file per line in `NARRATION` in `content.ts`. If a file is missing, the browser's own voice reads that line. The intro's four lines (`intro-1` to `intro-4`) aren't recorded yet, so for now the browser reads them. Trapped Below's captain (ElevenLabs, "Oswald") is `tb-*.mp3`, one file per line in `TB_NARRATION` in `trapped.ts`.
+  - `public/narration/<line>.mp3`: the narrator (ElevenLabs, "Harry") and Trapped Below's captain (ElevenLabs, "Oswald", `tb-*.mp3`). One file per line in `LINES` (`lib/gathering/lines.ts`, which gathers `NARRATION` from `content.ts` and `TB_NARRATION` from `trapped.ts`). See **Narration** below.
   - `public/sfx/<name>.mp3` (optional): recorded sound effects (`thunder`, `lock`, `chime`, `scream`, `sting`, `gavel`, `bark`, `heartbeat`, `tick`). Without them, the sounds are synthesised in the browser.
 
 ## Privacy and server rules
@@ -97,8 +97,17 @@ On the join screen each player describes what they look like and gets a portrait
 
 1. **Drawing:** [`app/api/portrait/route.ts`](app/api/portrait/route.ts) sends the description, wrapped in a fixed style prompt (`portraitPrompt` in [`lib/gathering/look.ts`](lib/gathering/look.ts)), to FLUX.1 schnell on **Cloudflare Workers AI's free plan**: 10,000 neurons a day, about 58 per portrait, so roughly 170 portraits a day. Past that Cloudflare refuses until midnight UTC; it never charges.
 2. **Keeping the style:** the phone turns whatever comes back into ink on old paper with a hand-drawn border ([`lib/gathering/portrait.ts`](lib/gathering/portrait.ts)), then uploads it to the `portraits` bucket in Supabase Storage (about 70 KB each; the free plan has 1 GB).
-3. **Limits:** 3 drawings per player, only while the room is joining (`use_draw` in the database).
-4. **Backup:** if Cloudflare isn't set up, is out of today's allowance or takes too long, the phone picks the closest pre-drawn portrait from [`public/portraits/`](public/portraits) by matching words (`LIBRARY` in `look.ts`). Add more drawings there, with their words in `LIBRARY`, to make the backup better.
+3. **Limits:** 4 sketches per player, only while the room is joining (`use_draw` in the database). Every sketch stays on the phone (and survives a reload), so the player picks their favourite rather than losing earlier ones.
+4. **Backup:** if Cloudflare isn't set up, is out of today's allowance or takes too long, the phone picks the closest pre-drawn portrait from [`public/portraits/`](public/portraits) by matching words (`LIBRARY` in `look.ts`). It never picks one with something the player ruled out, and prefers the right presentation. Add more drawings there, with their words, presentation and features (`has`) in `LIBRARY`, to make the backup better.
+
+### How a description becomes a prompt
+
+`readLook` and `portraitPrompt` in [`lib/gathering/look.ts`](lib/gathering/look.ts). The rules exist because FLUX has no negative prompt and draws every thing it reads, so "no glasses" puts glasses on:
+
+- **Ruled out stays out.** "no glasses", "without a beard or moustache", "glasses: none", "beard-free", "I don't wear glasses" are cut from the text and replaced with a positive phrase ("both eyes fully visible", "clean-shaven"). The ruled-out word never reaches the model. This covers glasses, facial hair, hats, hair, jewellery, make-up, tattoos, freckles, wrinkles and headphones; anything else after "no" or "not" is simply dropped.
+- **The style text names no features.** Before v3 it listed "glasses" and "facial hair", so nearly every portrait had both.
+- **No hidden defaults, only counterweights.** If the player didn't say whether they're a woman, a man or neither, one is picked evenly from a seed that's stable per player (so redraws keep the same person). Without that, the model's "person" was nearly always a man. Where facial hair isn't mentioned, men and androgynous people are drawn "clean-shaven"; where glasses and eyes aren't mentioned, "eyes clearly visible".
+- **Tests:** `npm test` runs [`tests/look.test.ts`](tests/look.test.ts). Add a case there whenever a description comes out wrong.
 
 ### Set up Cloudflare (once)
 
@@ -111,7 +120,7 @@ Without them the game still works: every player gets a pre-drawn portrait.
 
 ### Evaluating the portraits (PostHog)
 
-Each drawing is reported to PostHog as an `$ai_generation` ([`lib/gathering/observe.ts`](lib/gathering/observe.ts)), after the phone already has its answer: the full prompt, the picture, how long it took, any error, `prompt_version` (`PROMPT_VERSION` in `look.ts`) and `steps`. They show under **AI observability > Generations**, and the **Evaluations** tab scores them:
+Each drawing is reported to PostHog as an `$ai_generation` ([`lib/gathering/observe.ts`](lib/gathering/observe.ts)), after the phone already has its answer: the full prompt, the picture, how long it took, any error, `prompt_version` (`PROMPT_VERSION` in `look.ts`), `steps`, and how the description was read: `presentation` (`woman`, `man`, `androgynous`), `presentation_from` (`said` or `seed`), `features_ruled_out` and `features_asked_for`. They show under **AI observability > Generations**, and the **Evaluations** tab scores them:
 
 | Evaluation | Kind | Checks |
 |---|---|---|
@@ -145,8 +154,10 @@ PostHog records pageviews plus the events below. Every event has `screen` (`tv` 
 |---|---|---|---|
 | `room_created` | TV | The TV opens a new lobby (every page load) | |
 | `join_failed` | phone | A typed code is wrong, the room is full or already started | `error` |
-| `portrait_drawn` | phone | A player taps **Draw me** | `engine` (`ai`, `library` when Cloudflare failed, or `blocked`), `ms`, `reason`, `look_length` (never the words) |
-| `player_joined` | phone | A player sets their name and portrait | `join_method` (`qr` or `code`), `seconds_to_join`, `portrait` (`ai` or `library`) |
+| `portrait_drawn` | phone | A player taps **Sketch my portrait** (or sketches again) | `engine` (`ai`, `library` when Cloudflare failed, or `blocked`), `ms`, `reason`, `look_length` (never the words), `attempt` (1 to 4), `look_changed` (edited the description since the last sketch), `editing` (after **I'm in**) |
+| `portrait_edit_opened` | phone | A player taps **Change my name or portrait** after joining | |
+| `portrait_edited` | phone | They save the change | `sketches` (how many they made), `portrait` (`ai` or `library`) |
+| `player_joined` | phone | A player sets their name and portrait (once; later changes are `portrait_edited`) | `join_method` (`qr` or `code`), `seconds_to_join`, `portrait` (`ai` or `library`) |
 | `lobby_completed` | TV | The host taps **We're in** | `players`, `lobby_seconds` |
 | `phone_rejoined` | phone | A refreshed or relocked phone comes back into its room | |
 
@@ -255,6 +266,33 @@ The music and narrator are on by default, but browsers don't let a website play 
 
 Without it, sound starts on the first click or key press anywhere on the TV page (for example **We're in**), and any narration that was due is read then.
 
+## Narration
+
+- **One list of lines.** `LINES` in [`lib/gathering/lines.ts`](lib/gathering/lines.ts) holds every narrated line, word for word. Each line's text is both what its recording says and what the TV shows as its caption (`<Line id="…" />` takes only an id). Headings on screen (the story title, a chapter's hour and name) aren't read out.
+- **One narrator.** `sound()` in `lib/gathering/sound.ts` reads a screen's lines once, in order. Mute and **Narrator off** pause it mid-word and carry on from the same word. The volume slider only changes the level; it never stops or restarts a line. Screens that move on by themselves (Marlowe's intro, Trapped Below's briefing) wait for the line being read (`useNarratedStep`); **Next** and **Skip** stop it.
+- **Captions** light up the word being spoken from the recording's playback position and the word timings in `lib/gathering/captions.ts`. For a line read by the browser's voice they follow its word events, or light up the sentence it's on if the voice doesn't report words.
+- **Missing recordings** are listed in `UNRECORDED` in `lines.ts`; the browser's voice reads them, and the console names any file that is missing or won't play.
+- **Adding or replacing a recording:**
+  1. Save it as `public/narration/<id>.mp3`. It must say exactly the line's text (change the text in `content.ts` or `trapped.ts` if it should change).
+  2. Take the id off `UNRECORDED`.
+  3. Re-make the word timings: `pip install pocketsphinx` once, then `python3 scripts/narration-times.py` (needs ffmpeg).
+  4. Run the tests. For a Trapped Below briefing line, also update `BRIEF_BEATS`/`BRIEF_SECS` and `tb_brief_secs()` in the SQL. For a Marlowe intro line, set its `secs` in `lib/gathering/onboarding.ts` to at least the recording's length.
+
+## Tests
+
+```bash
+npm test
+```
+
+```bash
+npm run test:audio
+```
+
+- `npm test` (Vitest) checks the narration content and the narrator.
+  - **Content** (`tests/narration.test.ts`): every line has a recording or is listed as unrecorded, every recording belongs to a line and decodes end to end (with ffmpeg), the word timings fit their lines, and every line id the screens use exists.
+  - **Narrator** (`tests/sound.test.ts`, with a fake audio element and a fake browser voice): playback order, no restart on re-render or volume change, mute and narrator off pause and resume in place, one-off lines queue, missing files fall back to the browser's voice, blocked autoplay, the timed screens waiting for the narrator, and the master volume reaching narrator, music and effects.
+- `npm run test:audio` plays every recording to the end in Chromium (needs Playwright).
+
 ## Deploy to Vercel
 
 Vercel redeploys automatically every time the `claude/lucid-heisenberg-cgg0ll` branch is pushed to GitHub.
@@ -268,7 +306,7 @@ First-time setup:
 ## Test checklist
 
 - [ ] Open the site. The title, a room code and a QR code appear. Scanning the QR code opens `the-gatheringg.vercel.app/play/CODE` and goes straight to the name step.
-- [ ] Three or four phones join, each with a name and a description. **Draw me** shows a pen-and-ink portrait within a few seconds (or a pre-drawn one with a note if Cloudflare is busy), and a rude description is refused. After **I'm in** the portraits appear on the TV without a refresh. **We're in** stays disabled until 3 are in. A phone that joined but didn't finish sees "Already started" after **We're in**.
+- [ ] Three or four phones join, each with a name and a description. **Sketch my portrait** shows a pen-and-ink portrait within a few seconds (or a pre-drawn one with a note if Cloudflare is busy), and a rude description is refused. "no glasses, no beard" gives neither. Editing the description and sketching again keeps the earlier sketch as a thumbnail you can tap. After **I'm in**, **Change my name or portrait** brings it all back. After **I'm in** the portraits appear on the TV without a refresh. **We're in** stays disabled until 3 are in. A phone that joined but didn't finish sees "Already started" after **We're in**.
 - [ ] Swipe on a phone: the TV and every phone move to the next story with the wipe. On Marlowe Manor: rain, lightning and the manor's music. On Trapped Below: bubbles and the deep-water ambience, which keeps looping. Only the host's phone (or the TV) can enter.
 - [ ] Enter Marlowe Manor. Each phone picks a portrait (a portrait someone else has is shown as taken) and answers three questions. **Start the night** stays disabled until everyone has answered.
 - [ ] Start. Each phone opens its envelope: one murderer, the rest detectives. The narrator reads the prologue. The night starts once everyone taps **Got it**.

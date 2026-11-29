@@ -19,6 +19,11 @@ export type PortraitRun = {
   promptVersion: string;
   prompt: string;
   steps: number;
+  // How the description was read (readLook in look.ts), so evaluations can be split by it.
+  presentation: string;
+  presentationFrom: string;
+  without: string[];
+  with: string[];
   ms: number;
   status?: number;
   image?: string; // a data: URL
@@ -55,6 +60,10 @@ export async function reportPortrait(run: PortraitRun) {
           $ai_total_cost_usd: 0, // Workers AI free plan
           prompt_version: run.promptVersion,
           steps: run.steps,
+          presentation: run.presentation,
+          presentation_from: run.presentationFrom,
+          features_ruled_out: run.without,
+          features_asked_for: run.with,
           room_id: run.roomId,
         },
       }),
