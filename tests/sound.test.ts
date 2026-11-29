@@ -334,3 +334,98 @@ describe("master volume", () => {
     expect(t.settings.muted).toBe(true);
   });
 });
+
+describe("the captain's radio (Trapped Below)", () => {
+  // Just enough Web Audio for the radio filter. `state` is what the browser allows: Chrome keeps an
+  // AudioContext "suspended" until the page itself is clicked, even where audio elements may autoplay.
+  class FakeParam {
+    value = 1;
+    setValueAtTime() {}
+    cancelScheduledValues() {}
+    setTargetAtTime() {}
+    exponentialRampToValueAtTime() {}
+    linearRampToValueAtTime() {}
+  }
+  class FakeNode {
+    gain = new FakeParam();
+    frequency = new FakeParam();
+    Q = new FakeParam();
+    type = "";
+    curve: Float32Array | null = null;
+    connect<T>(n: T) {
+      return n;
+    }
+  }
+  class FakeContext {
+    static state: AudioContextState = "suspended";
+    get state() {
+      return FakeContext.state;
+    }
+    currentTime = 0;
+    destination = new FakeNode();
+    resume() {
+      return Promise.resolve();
+    }
+    createGain() {
+      return new FakeNode();
+    }
+    createBiquadFilter() {
+      return new FakeNode();
+    }
+    createWaveShaper() {
+      return new FakeNode();
+    }
+    createMediaElementSource() {
+      return new FakeNode();
+    }
+    createBufferSource() {
+      return Object.assign(new FakeNode(), { buffer: null, loop: false, start() {}, stop() {} });
+    }
+    createBuffer() {
+      return { getChannelData: () => new Float32Array(10) };
+    }
+  }
+  const radio = () => (s as unknown as { radioVoice: FakeAudio }).radioVoice;
+
+  beforeEach(() => {
+    vi.stubGlobal("AudioContext", FakeContext);
+  });
+
+  it("while the browser hasn't started Web Audio, the captain plays straight through (not silently into it)", () => {
+    FakeContext.state = "suspended";
+    s.setRadio(true);
+    s.narrate("a", ["tb-brief-open"]);
+    expect(voice().src).toBe("/narration/tb-brief-open.mp3");
+    expect(voice().paused).toBe(false);
+    expect(radio().src.includes("tb-brief-open")).toBe(false);
+  });
+
+  it("once Web Audio runs, he goes through the radio, with the master volume in the radio's gain", () => {
+    FakeContext.state = "running";
+    s.setRadio(true);
+    s.set({ volume: 60 });
+    s.narrate("a", ["tb-brief-open"]);
+    expect(radio().src).toBe("/narration/tb-brief-open.mp3");
+    expect(radio().paused).toBe(false);
+    expect(radio().volume).toBe(1);
+    expect((s as unknown as { voiceGain: FakeNode }).voiceGain.gain.value).toBeCloseTo(0.6);
+    expect(voice().paused).toBe(true);
+    // Mute and unmute resume the same player at the same place.
+    radio().currentTime = 2.5;
+    s.set({ muted: true });
+    expect(radio().paused).toBe(true);
+    s.set({ muted: false });
+    expect(radio().paused).toBe(false);
+    expect(radio().currentTime).toBe(2.5);
+  });
+
+  it("if the radio player isn't allowed to play, the line plays straight through instead", async () => {
+    FakeContext.state = "running";
+    s.setRadio(true);
+    radio().play = () => Promise.reject(Object.assign(new Error("blocked"), { name: "NotAllowedError" }));
+    s.narrate("a", ["tb-dim"]);
+    await flush();
+    expect(voice().src).toBe("/narration/tb-dim.mp3");
+    expect(voice().paused).toBe(false);
+  });
+});

@@ -104,7 +104,7 @@ TV route `/` (also `/host`); phones use `/play/CODE` (QR link, joins straight aw
 - **Music:** ducks under the narrator and during lock solving.
 - **Mute and volume (TV bar):** the slider is a master volume for everything the TV plays (music at a quarter of it, the narrator, effects, Trapped Below's room sounds and the captain's radio), applied live. Mute silences all of it at once, pauses the narrator mid-word and says **Muted** (red); unmuting carries on from the same word. Settings are saved per browser (`gathering:sound:v2`). Phones have their own quiet room sounds and vibration, not controlled by the TV.
 - **"Look at your phone" on the TV:** Trapped Below's green banner (top right) and Marlowe's paper tag (bottom left) name who needs their phone right now and disappear as each person finishes.
-- **Trapped Below:** its deep-water ambience (`public/audio/deep.mp3`) plays in the browser and all game. The narrator is the captain (`tb-*.mp3`) through a radio filter. Room sounds, creaks, the heartbeat and the phones' chime are made in the browser (`lib/gathering/deep.ts`).
+- **Trapped Below:** its deep-water ambience (`public/audio/deep.mp3`) plays in the browser and all game. The narrator is the captain (`tb-*.mp3`) through a radio filter (Web Audio). Browsers only start Web Audio after a click on the page, and in Trapped Below nobody may touch the TV, so until it runs the captain plays straight through without the filter (`pickVoice` in `sound.ts`). Before November 29, 2026 he was silent in that case. Room sounds, creaks, the heartbeat and the phones' chime are made in the browser (`lib/gathering/deep.ts`).
 
 ## Analytics (PostHog)
 

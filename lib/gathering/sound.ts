@@ -125,6 +125,8 @@ export class Sound {
     this.loops = { marlowe: new Loop("/audio/ambience.mp3", 2.6, 4), deep: new Loop("/audio/deep.mp3", 0.05, 3) };
     setInterval(() => this.ramp(), 60);
     this.voice = Object.assign(new Audio(), { preload: "auto" });
+    this.radioVoice = Object.assign(new Audio(), { preload: "auto" });
+    this.cur = this.voice;
     addEventListener("pointerdown", () => this.unlock(true), { capture: true });
     addEventListener("keydown", () => this.unlock(true), { capture: true });
     // Where the browser allows autoplay, start straight away.
@@ -180,7 +182,16 @@ export class Sound {
   private unlock(click: boolean) {
     const ctx = this.ctx();
     if (this.unlocked) return;
-    if (click) Object.values(this.loops).forEach((loop) => loop.prime());
+    if (click) {
+      Object.values(this.loops).forEach((loop) => loop.prime());
+      // Safari only lets an element play once a click has started it: start the radio voice too.
+      const r = this.radioVoice;
+      if (r.paused) {
+        r.muted = true;
+        r.src = SILENT;
+        r.play().then(() => r.pause(), () => {}).finally(() => (r.muted = false));
+      }
+    }
     const v = this.voice;
     if (v.paused) {
       v.onplay = v.onended = v.onerror = null;
@@ -210,7 +221,9 @@ export class Sound {
   // The narrator's voice and the synthesised effects follow the master volume straight away.
   private applyLevels() {
     const l = this.level();
-    this.voice.volume = this.voiceGain ? 1 : l;
+    this.voice.volume = l;
+    // The radio voice's level is set in Web Audio (voiceGain): the element plays at full volume.
+    this.radioVoice.volume = 1;
     if (this.voiceGain) this.voiceGain.gain.value = l;
     // Set straight away: a ramp wouldn't move while the browser has the audio engine suspended.
     if (this.out && this.audio) {
@@ -254,7 +267,11 @@ export class Sound {
   // Bumped whenever the queue changes, so callbacks from an older queue do nothing.
   private run = 0;
   private state: "idle" | "playing" | "held" | "blocked" = "idle";
+  // Two players: `voice` plays straight to the speakers; `radioVoice` goes through Web Audio for the
+  // captain's radio. `cur` is the one reading the current line.
   private voice: HTMLAudioElement;
+  private radioVoice: HTMLAudioElement;
+  private cur: HTMLAudioElement;
   private gap: ReturnType<typeof setTimeout> | null = null;
   private cues: string[] = [];
   // Lines whose recording is missing or broken: read by the browser's voice from then on.
@@ -361,7 +378,24 @@ export class Sound {
     this.speaking = true;
     this.emit();
     if (this.noRecording.has(id)) return this.speakLine(id, 0);
-    const v = this.voice;
+    this.playRecording(id, run, this.pickVoice());
+  }
+
+  // The captain goes through the radio only while Web Audio is running. A browser starts it only
+  // after a click on the page, and in Trapped Below nobody may click the TV (everyone plays on their
+  // phones): a voice routed into a stopped engine is silent, so then he plays straight through.
+  private pickVoice() {
+    if (!this.radio || !this.voiceGain || !this.audio) return this.voice;
+    if (this.audio.state === "running") return this.radioVoice;
+    void this.audio.resume().catch(() => {});
+    return this.voice;
+  }
+
+  private playRecording(id: string, run: number, v: HTMLAudioElement) {
+    const other = v === this.voice ? this.radioVoice : this.voice;
+    other.onplay = other.onended = other.onerror = null;
+    other.pause();
+    this.cur = v;
     v.onplay = () => {
       if (run !== this.run) return;
       this.live = { id, el: v };
@@ -376,15 +410,18 @@ export class Sound {
       console.warn(`Narration: /narration/${id}.mp3 is missing or can't be played, so the browser's voice reads "${id}".`);
       this.speakLine(id, 0);
     };
-    v.volume = this.voiceGain ? 1 : this.level();
+    v.volume = v === this.radioVoice ? 1 : this.level();
     v.src = `/narration/${id}.mp3`;
-    this.playVoice(run);
+    this.playVoice(run, id);
   }
 
-  private playVoice(run: number) {
-    this.voice.play().catch((e: Error) => {
-      // The browser wants a click first: the line starts on the first click (see allowed()).
+  private playVoice(run: number, id?: string) {
+    const v = this.cur;
+    v.play().catch((e: Error) => {
       if (e.name !== "NotAllowedError" || run !== this.run) return;
+      // The radio voice wasn't allowed to play: read the line straight through instead.
+      if (v === this.radioVoice && id) return this.playRecording(id, run, this.voice);
+      // The browser wants a click first: the line starts on the first click (see allowed()).
       this.state = "blocked";
       this.speaking = false;
       this.unlocked = false;
@@ -412,7 +449,7 @@ export class Sound {
     this.speaking = false;
     if (this.gap) clearTimeout(this.gap);
     this.gap = null;
-    this.voice.pause();
+    this.cur.pause();
     if (this.live && !this.live.el) {
       this.speech++;
       window.speechSynthesis?.cancel();
@@ -426,12 +463,12 @@ export class Sound {
     if (this.state !== "held") return;
     if (this.at >= this.queue.length) return this.playAt();
     const id = this.queue[this.at];
-    const v = this.voice;
-    if (this.live?.id === id && this.live.el && v.currentTime > 0 && !v.ended) {
+    const v = this.cur;
+    if (this.live?.id === id && this.live.el === v && v.currentTime > 0 && !v.ended) {
       this.state = "playing";
       this.speaking = true;
-      v.volume = this.voiceGain ? 1 : this.level();
-      this.playVoice(this.run);
+      v.volume = v === this.radioVoice ? 1 : this.level();
+      this.playVoice(this.run, id);
     } else if (this.live?.id === id && !this.live.el) {
       this.state = "playing";
       this.speaking = true;
@@ -443,25 +480,18 @@ export class Sound {
   // The narrator's audio goes through Web Audio once a story wants the radio: the lows and highs cut,
   // the middle pushed, a little distortion, with static underneath and a click at each end.
   private radio = false;
-  private radioWet: GainNode | null = null;
-  private radioDry: GainNode | null = null;
   private voiceGain: GainNode | null = null;
   private hiss: { src: AudioBufferSourceNode; gain: GainNode; iv: ReturnType<typeof setInterval> } | null = null;
   setRadio(on: boolean) {
     if (on === this.radio) return;
     this.radio = on;
     if (on) this.radioChain();
-    const c = this.audio;
-    if (c && this.radioWet && this.radioDry) {
-      this.radioWet.gain.setValueAtTime(on ? 1 : 0, c.currentTime);
-      this.radioDry.gain.setValueAtTime(on ? 0 : 1, c.currentTime);
-    }
   }
   private radioChain() {
     const c = this.ctx();
-    if (!c || this.radioWet) return;
+    if (!c || this.voiceGain) return;
     try {
-      const src = c.createMediaElementSource(this.voice);
+      const src = c.createMediaElementSource(this.radioVoice);
       const hp = Object.assign(c.createBiquadFilter(), { type: "highpass" as BiquadFilterType });
       hp.frequency.value = 380;
       const lp = Object.assign(c.createBiquadFilter(), { type: "lowpass" as BiquadFilterType });
@@ -476,19 +506,16 @@ export class Sound {
         curve[i] = (7 * x) / (1 + 6 * Math.abs(x));
       }
       drive.curve = curve;
-      this.radioWet = c.createGain();
-      this.radioDry = c.createGain();
-      this.radioWet.gain.value = this.radio ? 0.9 : 0;
-      this.radioDry.gain.value = this.radio ? 0 : 1;
-      // Once the voice goes through Web Audio, the master volume is applied here (the element's own
-      // volume doesn't reach a Web Audio graph in every browser), so the element plays at full volume.
+      const wet = c.createGain();
+      wet.gain.value = 0.9;
+      // The master volume is applied here (the element's own volume doesn't reach a Web Audio graph in
+      // every browser), so the radio voice's element plays at full volume.
       const gain = c.createGain();
       gain.gain.value = this.level();
       gain.connect(c.destination);
-      src.connect(hp).connect(lp).connect(mid).connect(drive).connect(this.radioWet).connect(gain);
-      src.connect(this.radioDry).connect(gain);
+      src.connect(hp).connect(lp).connect(mid).connect(drive).connect(wet).connect(gain);
       this.voiceGain = gain;
-      this.voice.volume = 1;
+      this.radioVoice.volume = 1;
     } catch {
       // No Web Audio routing here: the captain just sounds clean.
     }
@@ -533,9 +560,10 @@ export class Sound {
     this.radioOff();
     if (this.gap) clearTimeout(this.gap);
     this.gap = null;
-    const v = this.voice;
-    v.onplay = v.onerror = v.onended = null;
-    v.pause();
+    for (const v of [this.voice, this.radioVoice]) {
+      v.onplay = v.onerror = v.onended = null;
+      v.pause();
+    }
     this.speech++;
     window.speechSynthesis?.cancel();
     this.speaking = false;

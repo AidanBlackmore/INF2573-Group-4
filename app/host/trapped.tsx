@@ -3,7 +3,7 @@
 // Trapped Below on the TV: the captain's briefing and the hatch, the dive, the crew file and orders,
 // four watches of repairs, the all-hands emergencies, the meetings and the ending.
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { secondsSince, storyProps, track, winnerOf } from "@/lib/analytics";
 import { deep, shake } from "@/lib/gathering/deep";
 import { nameOf, playerOf, type Player, type TbRepair, type View } from "@/lib/gathering/game";
@@ -996,9 +996,13 @@ export function useTrappedTv(view: View, now: () => number, tvRef: React.RefObje
   }, [diving]);
   const dark = phase === "tb_dive" && tb?.dive_at ? Math.max(0, Math.min(1, (now() - new Date(tb.dive_at).getTime()) / 6500)) : 0;
 
-  // The captain's radio, the room on screen, and the TV's own sound settings.
-  useEffect(() => {
+  // The captain's radio, switched on before the TV's narrator reads the first line (layout effects
+  // run in order, and this hook comes before the narrator's in tv.tsx), so that line has it too.
+  useLayoutEffect(() => {
     sound().setRadio(inStory);
+  }, [inStory]);
+  // The room on screen, and the TV's own sound settings.
+  useEffect(() => {
     const d = deep();
     d.enabled = () => !sound().settings.muted && sound().settings.effects && sound().level() > 0;
     d.level = sound().level();
