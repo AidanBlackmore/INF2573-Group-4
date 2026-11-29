@@ -19,6 +19,9 @@ export type Player = {
   joined: boolean;
   // Their portrait: an uploaded drawing or a pre-drawn one in /portraits.
   portrait_url: string | null;
+  // Only filled in for your own player: what you typed, and drawings you have left.
+  look?: string | null;
+  draws_left?: number | null;
   portrait: number | null;
   // Picked their detective inside Marlowe Manor.
   picked: boolean;

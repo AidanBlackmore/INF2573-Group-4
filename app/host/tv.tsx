@@ -591,7 +591,7 @@ function Join({ view, busy, onGo }: { view: View; busy: boolean; onGo: () => voi
                 <figure key={p.id} className="guest" style={{ "--pc": colorOf(view, p.id), animationDelay: `${i * 0.05}s` } as CSSProperties}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={p.portrait_url} alt="" />
-                  <figcaption>{p.name}</figcaption>
+                  <figcaption><span>{p.name}</span></figcaption>
                 </figure>
               ) : (
                 <Tag key={p.id} view={view} player={p} style={{ animationDelay: `${i * 0.05}s` }} />

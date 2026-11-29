@@ -34,7 +34,7 @@ The story list lives in `STORIES` in `lib/gathering/content.ts`. Its order match
 
 TV route `/` (also `/host`); phones use `/play/CODE` (QR link, joins straight away) or `/join` (type the code).
 
-1. **Join** (`join` phase): every new TV tab creates a new room with a random code (e.g. `OAK47`). Reloading the same tab goes back to its room (kept in `sessionStorage`), so a refresh mid-game doesn't strand the phones; **New game** starts over. Phones join with a name and a few words about what they look like, and get a pen-and-ink portrait drawn by Cloudflare Workers AI (free plan; a pre-drawn one if that fails). Colours are given automatically. With 3+ in, the host taps **We're in**. The first player in is the host, and the TV can also press every host button. Unfinished joiners are dropped.
+1. **Join** (`join` phase): every new TV tab creates a new room with a random code (e.g. `OAK47`). Reloading the same tab goes back to its room (kept in `sessionStorage`), so a refresh mid-game doesn't strand the phones; **New game** starts over. Phones join with a name (up to 20 characters) and a few words about what they look like, and get a pen-and-ink portrait drawn by Cloudflare Workers AI (free plan; a pre-drawn one if that fails). They get 4 sketches, keep every one to pick from, and can change their name or portrait until **We're in**. "No glasses"/"no beard" is respected, and nobody is drawn as a man (or with a beard or glasses) unless they say so: see README, "How a description becomes a prompt". Colours are given automatically. With 3+ in, the host taps **We're in**. The first player in is the host, and the TV can also press every host button. Unfinished joiners are dropped.
 2. **Browse** (`browse`): a full-screen story browser. Anyone can swipe and every screen follows. Only the host or the TV can **Enter this story**.
 3. **Marlowe Manor:**
    - **Guest book** (start of `lobby`, no database changes): the TV opens Lord Fenwick's visitors' book and a quill writes each guest's name in, one handwriting font per guest (`--font-sig-a/b/c` and Kalam), then the book shuts and is sealed. Fixed timetable from `phase_at` and the number of guests (`bookMs` in `lib/gathering/onboarding.ts`); the intro and the phones' "Eyes on the TV" follow the same timetable. An earlier version had everyone sign on their phone, which needed new database columns; it was taken out for testing.
@@ -89,7 +89,8 @@ TV route `/` (also `/host`); phones use `/play/CODE` (QR link, joins straight aw
 | `lib/analytics.ts` | `track()`; adds `screen: tv/phone` |
 | `lib/gathering/observe.ts` | Reports each portrait drawing to PostHog AI observability for evaluations |
 | `app/api/portrait/route.ts` | Draws a portrait with Cloudflare Workers AI (needs `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`) |
-| `lib/gathering/look.ts`, `portrait.ts` | Portrait prompt, word list, pre-drawn library matching; the phone's ink-on-paper clean-up and upload |
+| `lib/gathering/look.ts`, `portrait.ts` | Reading a description (`readLook`: ruled-out features, presentation), the portrait prompt, word list, pre-drawn library matching; the phone's ink-on-paper clean-up and upload |
+| `tests/look.test.ts` | Regression tests for descriptions and prompts: `npm test` |
 | `supabase/migrations/0001_the_gathering.sql` | The whole database: tables, RLS, RPCs, game rules |
 
 ### Sound
@@ -135,6 +136,8 @@ A local harness was used during development. It lives outside the repo, so rebui
 - **Fake Supabase:** a small Node server that answers `/rest/v1/rpc/*` and table reads against that database.
 - **App build:** build with `NEXT_PUBLIC_SUPABASE_URL` pointing at the fake server, then `next start -p 3100`.
 - **Playwright:** scripts drive one TV and 4 phones through a whole game.
+- **Fake drawing service:** set `CLOUDFLARE_API_BASE` to the fake server and have it log each prompt, to check what reaches the model without spending the free allowance.
+- **Unit tests:** `npm test` (vitest) includes `tests/look.test.ts`, which covers how descriptions become prompts.
 
 Things to know when testing:
 
