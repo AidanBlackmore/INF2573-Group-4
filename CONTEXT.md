@@ -151,7 +151,7 @@ Things to know when testing:
 
 ## Open items
 
-- **Marlowe Manor narration:** one line has no recording yet (`UNRECORDED` in `lib/gathering/lines.ts`): `book-1` (guest book: "Before dinner, Lord Fenwick asks each guest to sign his visitors' book."). The browser's voice reads it. The November 2026 take of the missing lines started with a short clip that wasn't this line, so it wasn't used. Record it, then follow the README's **Narration** steps.
+- **Narration:** every line in both stories has a recording (`UNRECORDED` in `lib/gathering/lines.ts` is empty). A new line needs its recording and word timings: see the README's **Narration** steps.
 - **Trapped Below narration:** every captain line has a recording. Captions follow each recording word by word from `WORD_TIMES` in `lib/gathering/captions.ts` (made by force-aligning the recording with its text). When a recording or its wording changes, re-make its entry there, and for a briefing line also update `BRIEF_BEATS`/`BRIEF_SECS` and `tb_brief_secs()` together.
 - **Trapped Below with 3 players:** everyone is in the one trio, so each repair is about someone in it (a partner of the lead). Those repairs test honesty more than friendship.
 - **Trapped Below: a player who leaves for good stalls the game.** The hatch, the crew file and the orders wait for everyone, with no timeout or way to drop a player. A reload or a phone that slept is fine (they come back to the same screen); a dead phone isn't. Needs a host "carry on without them" that removes the player cleanly.

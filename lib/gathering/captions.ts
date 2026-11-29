@@ -4,6 +4,7 @@
 // recording in public/narration/ with its text. When a recording or its words change, run it again;
 // tests/narration.test.ts fails if an entry doesn't match its line.
 export const WORD_TIMES: Record<string, number[]> = {
+  "book-1": [0.0, 0.45, 1.21, 1.46, 1.94, 2.43, 2.79, 3.24, 3.37, 3.77, 4.02, 4.53],
   "book-2": [0.14, 0.75, 0.97, 1.95, 2.02, 2.35, 2.41, 3.12, 3.24, 3.3, 3.8],
   "intro-1": [0.16, 0.41, 0.92, 1.07, 1.56, 1.76, 1.95, 2.07, 2.31, 2.83, 3.76, 3.85, 4.21, 4.45, 5.13, 5.28, 5.87, 6.27, 6.64],
   "intro-2": [0.13, 0.27, 0.33, 0.66, 0.87, 1.11, 1.79, 2.0, 2.63, 2.83, 3.6, 3.69, 3.77, 5.0, 5.24, 5.34, 5.55, 5.92, 6.51, 6.73, 7.13, 7.47, 7.8],

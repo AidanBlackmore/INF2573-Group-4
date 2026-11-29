@@ -62,7 +62,7 @@ describe("word timings", () => {
     expect(spokenWord("tb-fixed", t[1] + 0.01)).toBe(1);
     expect(spokenWord("tb-fixed", t[2] - 0.01)).toBe(1);
     expect(spokenWord("tb-fixed", 99)).toBe(3);
-    expect(spokenWord("book-1", 1)).toBeNull();
+    expect(spokenWord("no-such-line", 1)).toBeNull(); // no timings: the caption lights the line or sentence instead
   });
 });
 
