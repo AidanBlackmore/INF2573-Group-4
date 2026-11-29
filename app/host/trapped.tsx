@@ -282,7 +282,7 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             </div>
             <BriefScene view={view} id={BRIEF_BEATS[beat].id} t={age(view.room.phase_at) - BRIEF_BEATS[beat].at} />
           </div>
-          <p className="tb-note">{skips ? `${skips} of ${view.players.length} want to skip. Everyone has to tap it.` : "Played before? Everyone taps “We know how to play” on their phone to skip ahead."}</p>
+          <p className="tb-note">{skips ? `${skips} of ${view.players.length} want to skip. Everyone has to tap.` : "Played before? Everyone taps Skip on their phone."}</p>
           <Captain id={BRIEF_BEATS[beat].id} />
         </>
       );
@@ -335,11 +335,11 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
               <h2 className="tb-chapter">{sealed ? "Hatch sealed." : `${n} bolts. One each.`}</h2>
               <p className="tb-narr">
                 {sealed
-                  ? "Good work, crew. Now, the lights."
+                  ? "Good work. Now, the lights."
                   : slipped
-                    ? "Clunk. A bolt slipped. No harm done: count down together and try again."
+                    ? "A bolt slipped. Count down and try again."
                     : held === 0
-                      ? "Everyone holds their bolt on their phone at the same time. Count down together."
+                      ? "Everyone holds at the same time."
                       : held < n
                         ? `${held} of ${n} holding. Who's missing?`
                         : "All holding. Keep holding…"}
@@ -347,9 +347,9 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
               {!sealed && (
                 <Steps
                   steps={[
-                    ["phone", "Look at your phone. Press and hold the bolt."],
-                    ["talk", "Count down together, then all hold at once."],
-                    ["tv", "Every bolt green for 3 seconds: sealed."],
+                    ["talk", "Count down: 3, 2, 1."],
+                    ["phone", "Everyone holds the button."],
+                    ["tv", "All green for 3 seconds: sealed."],
                   ]}
                 />
               )}
@@ -366,8 +366,8 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
                 </div>
               )}
               <p className="tb-note">
-                {sealed ? "" : "Down there, every watch pairs you up like this on the board: find your partner here, then check your phone. "}
-                You can&apos;t fail this. Nothing is lost if a bolt slips.
+                {sealed ? "" : "These pairs are your repair partners later. "}
+                You can&apos;t fail this.
               </p>
             </div>
           </div>
@@ -386,7 +386,7 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             <br />
             We&apos;re diving.
           </h2>
-          <p className="tb-narr">Turn off the big lights. Turn your phone brightness down. Get comfortable.</p>
+          <p className="tb-narr">Big lights off. Phone brightness down.</p>
           <button className="btn" disabled={busy} onClick={() => run("tb_dive")}>
             Lights are down. Dive.
           </button>
@@ -418,11 +418,11 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
         <div className="tb-row">
           <div className="tb-col">
             <span className="tag">412 m · before the first watch</span>
-            <p className="tb-narr">Four quick questions about you. Your crewmates will need your answers in the repairs, so be honest. Nobody knows who the saboteur is yet.</p>
+            <p className="tb-narr">Four quick questions about you. Be honest: repairs depend on them.</p>
             <Steps
               steps={[
-                ["phone", "Look at your phone. Answer the four questions."],
-                ["phone", "When everyone has filed, your secret orders arrive on your phone by themselves."],
+                ["phone", "Answer 4 questions."],
+                ["phone", "Then your secret role appears."],
               ]}
             />
           </div>
@@ -447,14 +447,14 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             <h2 className="tb-chapter">{tb.saboteur_mode ? "Somebody aboard is cutting the lines." : "Four watches to the surface."}</h2>
             <p className="tb-narr">
               {tb.saboteur_mode
-                ? "Most of you are crew. One of you is the saboteur and wants the sub to sink. Nobody else will know who."
+                ? "One of you is the saboteur. Only they know."
                 : "Three of you, no saboteur. Keep the sub running for four watches and you reach the surface. Run out of air and you don't."}
             </p>
             <Steps
               steps={[
-                ["phone", "Look at your phone. Tap the porthole to read your secret orders."],
-                ["phone", "Keep your screen to yourself, then tap Ready."],
-                ["tv", "When everyone is ready, the first watch starts."],
+                ["phone", "Tap the porthole. Read it in secret."],
+                ["phone", "Tap Ready."],
+                ["tv", "First watch starts when all are ready."],
               ]}
             />
           </div>
@@ -479,21 +479,21 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             <Blueprint view={view} />
             <Steps
               steps={[
-                ["tv", "Find your name on the right: that's your partner and your room."],
-                ["phone", "Look at your phone. One of you has the wires or controls, the other the manual or log."],
-                ["talk", "Tell each other what you see. Each repair is about a crewmate: how well do you know them?"],
+                ["tv", "Find your name: your partner and room."],
+                ["phone", "Open your phone. You each have half."],
+                ["talk", "Talk it through with your partner."],
               ]}
             />
           </div>
           <div className="tb-col">
-            {tb.bolt_report && <p className="tb-alarm">The {PLACE_NAME[tb.bolt_report]?.toLowerCase() ?? tb.bolt_report} gave way. Someone loosened it by hand. −0:30</p>}
+            {tb.bolt_report && <p className="tb-alarm">Someone loosened a bolt: the {PLACE_NAME[tb.bolt_report]?.toLowerCase() ?? tb.bolt_report} broke. −0:30</p>}
             <span className="tag">Repairs</span>
             <div className="tb-panel tb-reps">
               {reps.map((r) => (
                 <RepairRow key={r.idx} view={view} r={r} />
               ))}
             </div>
-            {view.room.round === 1 && <p className="tb-note">Every fix buys air and puts that crewmate&apos;s answers on the evidence board. Wrong tries cost air.</p>}
+            {view.room.round === 1 && <p className="tb-note">Fix: +air and a clue. Wrong try: −air.</p>}
             <button className="btn ghost" disabled={busy} onClick={next}>
               End the watch
             </button>
@@ -520,9 +520,9 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             <p className="tb-narr">
               {h.done
                 ? h.ok
-                  ? `${nameOf(view, h.subject)} is cleared: not the saboteur. Their answers go on the evidence board. +1:00`
-                  : "The crew couldn't agree, so the computer can't vouch for anyone. Whoever it was stays a suspect."
-                : "Security has cleared one crewmate (not the saboteur) but scrambled the name."}
+                  ? `${nameOf(view, h.subject)} is cleared: not the saboteur. +1:00`
+                  : "No majority. Nobody is cleared."
+                : "This person is not the saboteur. Who wrote it?"}
             </p>
           </div>
           <div className="tb-col">
@@ -542,9 +542,9 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             {!h.done && (
               <Steps
                 steps={[
-                  ["tv", "Read the crew file on the left."],
-                  ["talk", "Whose answers are these? Talk it over, but don't ask: the owner keeps a straight face."],
-                  ["phone", "Look at your phone and tap a name. If most of you are right, they're cleared."],
+                  ["tv", "Read the file on the left."],
+                  ["talk", "Guess whose it is. Don't ask."],
+                  ["phone", "Tap a name on your phone."],
                 ]}
               />
             )}
@@ -569,9 +569,9 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
                   <div key={row} className="tb-rowtag">
                     <span className="phicon" />
                     <span>
-                      Row {row + 1}: <b>{turners.join(" & ")}</b> {turners.length > 1 ? "turn" : "turns"} it
+                      Row {row + 1}: <b>{turners.join(" & ")}</b> {turners.length > 1 ? "turn" : "turns"}
                       <br />
-                      <small>map on {mappers.join(" & ")}&apos;s phone</small>
+                      <small>Map: {mappers.join(" & ")}</small>
                     </span>
                   </div>
                 );
@@ -582,14 +582,13 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
           <div className="tb-col">
             <span className="tag">All hands · ballast</span>
             <h2 className="tb-chapter">We&apos;re sinking.</h2>
-            <p className="tb-narr">Join the pipes from the sea intake (top left) to the tank (bottom right). These are the real pipes; the valves are on your phones.</p>
+            <p className="tb-narr">Connect the pipes from Sea in to Tank.</p>
             {!h.done && (
               <Steps
                 steps={[
-                  ["phone", "Look at your phone: the top half shows how one row should look."],
-                  ["talk", "Tell whoever turns that row (named on the right) how it should look."],
-                  ["phone", "Tap your valves to turn your row. Watch it turn here."],
-                  ["tv", "Done when the water runs all the way through."],
+                  ["phone", "Your phone shows a map of one row."],
+                  ["talk", "Tell that row's turner how it looks."],
+                  ["phone", "Tap your valves to turn your row."],
                 ]}
               />
             )}
@@ -606,13 +605,13 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             <div className="tb-col">
               <span className="tag">All hands · hull breach</span>
               <h2 className="tb-chapter">{h.done ? (h.ok ? "Leak sealed." : "The compartment is flooded.") : "We're taking on water."}</h2>
-              <p className="tb-narr">{h.done ? (h.ok ? "Pumps holding. +1:00" : "We sealed it off. It cost us.") : "Get the water down to 0% before it reaches 100%."}</p>
+              <p className="tb-narr">{h.done ? (h.ok ? "Pumps holding. +1:00" : "We sealed it off. It cost us.") : "Get the water to 0% before 100%."}</p>
               {!h.done && (
                 <Steps
                   steps={[
-                    ["phone", "Look at your phone: it gives you one job (shake, blow, hold it flat, or hold the hatch)."],
-                    ["phone", "Keep doing it. Everyone's job counts."],
-                    ["tv", "Watch the water here. At 0%, the leak is sealed."],
+                    ["phone", "Do your phone's job: shake, blow, tilt or hold."],
+                    ["phone", "Keep going. Every job counts."],
+                    ["tv", "Water level is on the right."],
                   ]}
                 />
               )}
@@ -656,9 +655,9 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
               <>
                 <Steps
                   steps={[
-                    ["phone", "Look at your phone. Vote out who you think is the saboteur, or pick Nobody yet."],
-                    ["tv", "Most votes is voted off the sub (out through the airlock). A tie: nobody is voted out."],
-                    ["tv", "Vote out the wrong person: −1:00 of air, and they can't vote any more (they still repair)."],
+                    ["phone", "Vote on your phone."],
+                    ["tv", "Most votes is out. A tie: nobody."],
+                    ["tv", "Wrong person: −1:00 of air."],
                   ]}
                 />
                 <p className="tb-note">
@@ -668,9 +667,9 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             ) : (
               <Steps
                 steps={[
-                  ["tv", "Top row of the board: clues about the saboteur. Below: answers we've checked."],
-                  ["talk", "Struck through means it doesn't match, so not them. Who still fits? Who failed a repair about themselves?"],
-                  ["tv", "When you're ready, the host starts the vote."],
+                  ["tv", "Top row: clues about the saboteur."],
+                  ["tv", "Crossed out: doesn't match, so not them."],
+                  ["talk", "Who still fits? Then start the vote."],
                 ]}
               />
             )}
@@ -716,7 +715,7 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
                 <h2 className={`tb-chapter ${r?.was_saboteur ? "good" : "bad"}`}>
                   {nameOf(view, ej)} {r?.was_saboteur ? "WAS the saboteur." : "was not the saboteur."}
                 </h2>
-                {!r?.was_saboteur && <p className="tb-narr">−1:00 of air. {nameOf(view, ej)} is off the crew: they still help with repairs, but can&apos;t vote.</p>}
+                {!r?.was_saboteur && <p className="tb-narr">−1:00 of air. {nameOf(view, ej)} still repairs, but can&apos;t vote.</p>}
               </>
             ) : (
               <h2 className="tb-chapter">{r?.tie ? "It's a tie. Nobody is voted out." : "Nobody is voted out."}</h2>
@@ -807,14 +806,14 @@ function RepairRow({ view, r }: { view: View; r: TbRepair }) {
       <span>
         {r.kind === "wires" ? (
           <>
-            <b>{lead}</b> has the wires · <b>{others.join(" & ")}</b> {others.length > 1 ? "have" : "has"} the manual
+            Wires: <b>{lead}</b> · Manual: <b>{others.join(" & ")}</b>
           </>
         ) : (
           <>
-            <b>{lead}</b> has the controls · <b>{others.join(" & ")}</b> {others.length > 1 ? "have" : "has"} the log
+            Answers: <b>{lead}</b> · Question: <b>{others.join(" & ")}</b>
           </>
         )}
-        {r.solved && <small>{r.result === "ok" ? `Fixed. It was about ${about}: their answers are on the evidence board.` : `Failed. It was about ${about}. A mistake, a lie, or sabotage?`}</small>}
+        {r.solved && <small>{r.result === "ok" ? `Fixed. About ${about}: answers on the evidence board.` : `Failed. About ${about}. Mistake, lie or sabotage?`}</small>}
         {!r.solved && r.tries > 0 && (
           <small>
             {r.tries} wrong {r.tries === 1 ? "try" : "tries"}

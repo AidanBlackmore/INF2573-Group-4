@@ -37,10 +37,10 @@ export const DEEP_QUESTIONS = [
 ];
 
 export const CREW_FILE = [
-  { q: "What's your favourite colour?", note: "Pick the closest wire colour. In a repair, a crewmate may have to cut the wire in your colour." },
-  { q: "How spicy do you like your food?", note: "1 = no spice at all, 9 = bring the fire. In a repair, a crewmate may have to type your number." },
-  { q: BRING_Q, note: "In a repair, a crewmate may have to pick your answer out of several." },
-  { q: "", note: "Pick a question you like (shuffle for another). Later repairs ask about it." },
+  { q: "What's your favourite colour?", note: "Pick the closest. A crewmate may cut a wire in your colour." },
+  { q: "How spicy do you like your food?", note: "1 = none, 9 = fire. A crewmate may type your number." },
+  { q: BRING_Q, note: "A crewmate may pick your answer from a list." },
+  { q: "", note: "Don't like it? Shuffle for another." },
 ];
 
 // Everyone plays as the portrait drawn when they joined. The old crew portraits are only a
@@ -87,10 +87,10 @@ export const PIPE_TYPE = ["I", "L", "I", "L", "L", "L", "I", "L", "L"] as const;
 export const PIPE_TARGET = [0, 2, 1, 1, 0, 2, 0, 3, 0];
 export const PIPE_PATH = [0, 1, 4, 5, 8];
 export const LEAK_JOB: Record<string, { title: string; how: string; fallback: string }> = {
-  pump: { title: "Shake your phone to pump.", how: "Shake it like you mean it.", fallback: "Tap fast to pump." },
-  blow: { title: "Blow into your phone to clear the intake.", how: "Blow steadily at the bottom of your phone.", fallback: "Press and hold to clear the intake." },
-  level: { title: "Hold your phone flat to keep the pump level.", how: "Lay it flat in your hand and keep it still.", fallback: "Keep the bubble in the middle." },
-  hatch: { title: "Hold the hatch shut.", how: "Keep your thumb on the hatch.", fallback: "Keep your thumb on the hatch." },
+  pump: { title: "Shake your phone to pump.", how: "Shake hard.", fallback: "Or tap Pump fast." },
+  blow: { title: "Blow into your phone.", how: "Blow steadily at the bottom of your phone.", fallback: "Or press and hold." },
+  level: { title: "Hold your phone flat.", how: "Keep it flat and still.", fallback: "Keep the bubble in the middle." },
+  hatch: { title: "Hold the hatch shut.", how: "Keep your thumb on it.", fallback: "Keep your thumb on it." },
 };
 
 // ---------- the captain ----------
@@ -139,13 +139,13 @@ export const TB_NARRATION: Record<string, string> = {
 // The briefing, one thing at a time: the TV shows one big card per line, with a checklist of what's
 // been covered. Each beat starts this many seconds in: the previous recording's length plus a short pause. BRIEF_SECS matches tb_brief_secs() in the database.
 export const BRIEF_BEATS = [
-  { id: "tb-brief-open", at: 0, title: "Welcome aboard the Meridian", tick: "A research sub, 412 m down. Not everyone aboard wants to come back up." },
-  { id: "tb-brief-air", at: 9.2, title: "Air is your time limit", tick: "Every fix adds air. Every breakdown or mistake takes some away." },
-  { id: "tb-brief-pairs", at: 15.4, title: "Repairs: in pairs", tick: "1. Find your name on the TV. 2. Look at your phone. 3. Talk to your partner: you each have half the job." },
-  { id: "tb-brief-hands", at: 27.4, title: "All hands: everyone", tick: "Big breakdowns: everyone works on their own phone at once. The TV shows how it's going." },
-  { id: "tb-brief-sab2", at: 36.7, title: "One of you is the saboteur", tick: "They want the sub to sink: they lie, botch repairs and loosen bolts. Orders come to your phone, in secret." },
-  { id: "tb-brief-vote", at: 49.8, title: "Meet, then vote", tick: "Fixes turn up clues. After each watch: read them on the TV, talk, vote on your phone. Wrong vote: −1:00 of air." },
-  { id: "tb-brief-win", at: 65.1, title: "How it ends", tick: "Crew: vote out the saboteur within 4 watches. Saboteur: run the air out, or stay hidden all 4." },
+  { id: "tb-brief-open", at: 0, title: "Welcome aboard the Meridian", tick: "412 m down. One of you wants the sub to sink." },
+  { id: "tb-brief-air", at: 9.2, title: "Air is your time limit", tick: "Fixes add air. Mistakes and breakdowns cost air." },
+  { id: "tb-brief-pairs", at: 15.4, title: "Repairs: in pairs", tick: "Find your name on the TV. Open your phone. Talk: you each have half." },
+  { id: "tb-brief-hands", at: 27.4, title: "All hands: everyone", tick: "Big breakdowns: everyone works on their own phone at once." },
+  { id: "tb-brief-sab2", at: 36.7, title: "One of you is the saboteur", tick: "They lie and break things. Your secret role comes to your phone." },
+  { id: "tb-brief-vote", at: 49.8, title: "Meet, then vote", tick: "Fixes reveal clues. Talk, then vote on your phone. Wrong vote: −1:00 of air." },
+  { id: "tb-brief-win", at: 65.1, title: "How it ends", tick: "Crew: vote out the saboteur within 4 watches. Saboteur: drain the air or stay hidden." },
 ];
 export const BRIEF_SECS = 76;
 export const beatAt = (secs: number) => BRIEF_BEATS.reduce((b, x, i) => (secs >= x.at ? i : b), 0);

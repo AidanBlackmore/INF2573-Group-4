@@ -32,16 +32,16 @@ export function phonePlace(view: View, id: string | null, now: number): Place {
 }
 
 const LOOK: Record<string, string> = {
-  tb_brief: "The captain is explaining how to play. Everything you'll do is on the board.",
-  tb_dive: "We're diving.",
-  tb_crew: "Your crew file is in. Your secret orders arrive as soon as everyone has filed.",
-  tb_orders: "Waiting for the others to read their orders.",
-  tb_watch: "Your repair is done. Watch the others.",
-  tb_hands: "Done. Watch the TV.",
-  tb_talk: "Look at the evidence board on the TV. Here's your own file, to check.",
-  tb_vote: "Vote's in. Watch the TV.",
-  tb_verdict: "The votes are in. See who's voted off the sub on the TV.",
-  tb_end: "Here's how it ended.",
+  tb_brief: "The captain is explaining the game.",
+  tb_dive: "Diving.",
+  tb_crew: "Filed. Your secret orders come next.",
+  tb_orders: "Waiting for the others to read theirs.",
+  tb_watch: "Your repair is done.",
+  tb_hands: "Done.",
+  tb_talk: "Check the evidence board. Your own answers are below.",
+  tb_vote: "Vote in.",
+  tb_verdict: "See who's out.",
+  tb_end: "How it ended:",
 };
 
 function LookUp({ text, children }: { text: string; children?: ReactNode }) {
@@ -70,6 +70,47 @@ function Head({ left, right = "Trapped Below" }: { left: string; right?: string 
       <span>{right}</span>
     </div>
   );
+}
+
+// The building blocks of every task screen, in reading order: the job (one bold line, then at most a
+// few numbered steps), who holds what, the controls, and small print last.
+function Job({ title, steps, children, secret, label = "Your job" }: { title: ReactNode; steps?: ReactNode[]; children?: ReactNode; secret?: boolean; label?: string }) {
+  return (
+    <div className={`tb-job${secret ? " sly" : ""}`}>
+      <span className="lbl">{label}</span>
+      <h3>{title}</h3>
+      {steps && (
+        <ol>
+          {steps.map((x, i) => (
+            <li key={i}>
+              <span>{x}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {children}
+    </div>
+  );
+}
+
+// Who holds which half of a repair.
+function Roles({ you, other, theirs }: { you: string; other: string; theirs: string }) {
+  return (
+    <div className="tb-roles">
+      <span>
+        <small>You</small>
+        {you}
+      </span>
+      <span>
+        <small>{other}</small>
+        {theirs}
+      </span>
+    </div>
+  );
+}
+
+function Fine({ children }: { children: ReactNode }) {
+  return <p className="tb-fine">{children}</p>;
 }
 
 // The phone's frame for Trapped Below: the room behind, the glow and chime when it's your move,
@@ -157,7 +198,7 @@ export function TrappedPhone({ ctx, now }: { ctx: Ctx; now: () => number }) {
       )}
       {ghost && (
         <p className="tb-ghost" role="status">
-          <b>You&apos;re out: the crew voted you off the sub.</b> You still help with repairs and emergencies, but you can&apos;t vote.
+          <b>You&apos;re out.</b> You still do repairs, but you can&apos;t vote.
         </p>
       )}
       <PhoneBody ctx={ctx} now={now} focus={focus} />
@@ -180,14 +221,16 @@ function PhoneBody({ ctx, now, focus }: { ctx: Ctx; now: () => number; focus: bo
         <LookUp text={LOOK.tb_brief}>
           {skipped ? (
             <>
-              <p className="p-small">Waiting for everyone else to skip ({tb.skip.length} of {view.players.length}).</p>
+              <Fine>
+                {tb.skip.length} of {view.players.length} want to skip. Everyone has to tap.
+              </Fine>
               <button className="p-btn2" disabled={busy} onClick={() => void run("tb_skip", { p_on: false })}>
-                Actually, keep listening
+                Keep listening
               </button>
             </>
           ) : (
             <button className="p-btn2" disabled={busy} onClick={() => void run("tb_skip", { p_on: true })}>
-              We know how to play
+              Skip: we know how to play
             </button>
           )}
         </LookUp>
@@ -203,19 +246,15 @@ function PhoneBody({ ctx, now, focus }: { ctx: Ctx; now: () => number; focus: bo
         <div className="tb-dark">
           <span className="lbl">Depth</span>
           <b>{Math.round(412 * (1 - Math.pow(1 - Math.max(0, t), 2)))} m</b>
-          <p className="p-small">Keep your screen dim.</p>
+          <Fine>Keep your screen dim.</Fine>
         </div>
       );
     }
-    if (!host) return <LookUp text={`${nameOf(view, view.host_player)} starts the dive when the lights are down.`} />;
+    if (!host) return <LookUp text={`Dim the room. ${nameOf(view, view.host_player)} starts the dive.`} />;
     return (
       <>
         <Head left="Dim the lights" />
-        <div className="tb-card">
-          <span className="lbl">Before we dive</span>
-          <h3>Lights down.</h3>
-          <p>Turn off the big lights, turn your brightness down, then start the dive.</p>
-        </div>
+        <Job title="Dim the room, then dive." steps={["Big lights off.", "Phone brightness down.", "Tap Dive."]} />
         <div className="spacer" />
         <button className="p-btn" disabled={busy} onClick={() => void run("tb_dive")}>
           Lights are down. Dive.
@@ -235,7 +274,7 @@ function PhoneBody({ ctx, now, focus }: { ctx: Ctx; now: () => number; focus: bo
       <LookUp text={LOOK.tb_talk}>
         {f && (
           <div className="tb-card small">
-            <span className="lbl">Your crew file</span>
+            <span className="lbl">Your answers</span>
             <p>
               Colour <b>{f.colour}</b> · spice <b>{f.num}</b>/9
               <br />
@@ -257,7 +296,7 @@ function PhoneBody({ ctx, now, focus }: { ctx: Ctx; now: () => number; focus: bo
       </LookUp>
     );
   }
-  if (phase === "tb_vote" && me.dead) return <LookUp text="You're out, so you don't vote. Watch the TV." />;
+  if (phase === "tb_vote" && me.dead) return <LookUp text="You're out, so you don't vote." />;
   return <LookUp text={LOOK[phase] ?? ""} />;
 }
 
@@ -292,11 +331,12 @@ function HatchBolt({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head left="Seal the hatch" />
-      <p className="tb-q">{sealed ? "Sealed. Nice work." : "Hold your bolt at the same time as everyone else."}</p>
-      {!sealed && partners.length > 0 && (
-        <p className="p-small">
-          Drill {partners.length > 1 ? "partners" : "partner"}: <b>{partners.join(" & ")}</b>. Down there, the TV pairs you up like this for every repair.
-        </p>
+      {sealed ? (
+        <Job label="Done" title="Sealed. Nice work." />
+      ) : (
+        <Job title="Hold the button, all at once." steps={["Count down together.", "Everyone holds for 3 seconds."]}>
+          <Fine>Someone let go? Just try again.</Fine>
+        </Job>
       )}
       <button
         className={`tb-boltbtn${down || held || sealed ? " on" : ""}`}
@@ -318,7 +358,11 @@ function HatchBolt({ ctx }: { ctx: Ctx }) {
           </span>
         ))}
       </div>
-      <p className="p-small">Keep your thumb on it for 3 seconds with everyone. If someone lets go, just try again.</p>
+      {!sealed && partners.length > 0 && (
+        <Fine>
+          Your repair {partners.length > 1 ? "partners" : "partner"} later: <b>{partners.join(" & ")}</b>
+        </Fine>
+      )}
     </>
   );
 }
@@ -389,14 +433,9 @@ function CrewFile({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head left={`Crew file ${step + 1} of 4`} />
-      {step === 0 && (
-        <div className="tb-card small">
-          <span className="lbl">Why these questions</span>
-          <p>Four quick questions about you. In repairs, your crewmates will need to know your answers, so answer honestly. Nobody knows who the saboteur is yet, not even the saboteur.</p>
-        </div>
-      )}
-      <p className="tb-q">{s.q}</p>
-      {s.note && <p className="p-small">{s.note}</p>}
+      <Job label="About you" title={s.q}>
+        {s.note && <Fine>{s.note}</Fine>}
+      </Job>
       {s.body}
       <div className="spacer" />
       {step < 3 ? (
@@ -421,7 +460,7 @@ function CrewFile({ ctx }: { ctx: Ctx }) {
           Back
         </button>
       )}
-      <p className="p-small">Answers are final once filed.</p>
+      <Fine>{step === 0 ? "Be honest: your crewmates will need these in repairs." : step === 3 ? "Final once filed." : ""}</Fine>
       {error && <div className="err">{error}</div>}
     </>
   );
@@ -439,7 +478,7 @@ function Orders({ ctx }: { ctx: Ctx }) {
     return (
       <>
         <Head left="Sealed orders" />
-        <p className="tb-q">Your orders are behind the porthole.</p>
+        <Job title="Tap the porthole to read your orders." />
         <button
           className={`tb-porthole${opening ? " opening" : ""}`}
           disabled={busy || opening}
@@ -450,7 +489,7 @@ function Orders({ ctx }: { ctx: Ctx }) {
         >
           Unscrew
         </button>
-        <p className="p-small">Pressure-sealed. Keep your screen to yourself.</p>
+        <Fine>Secret. Keep your screen hidden.</Fine>
       </>
     );
   }
@@ -458,36 +497,15 @@ function Orders({ ctx }: { ctx: Ctx }) {
     <>
       <Head left="Sealed orders" />
       {role === "saboteur" ? (
-        <>
-          <div className="tb-card secret pop">
-            <span className="lbl">Saboteur</span>
-            <h3>Sink the {SUB}.</h3>
-            <p>Let the air run out without getting caught. Nobody else knows. Act like crew.</p>
-          </div>
-          <div className="tb-card">
-            <span className="lbl">What you can do</span>
-            <p>
-              <b>Lie.</b> When a partner asks about your answers, give the wrong one.
-            </p>
-            <p>
-              <b>Slip.</b> Cut the wrong wire or press the wrong answer on purpose.
-            </p>
-            <p>
-              <b>Loosen a bolt.</b> Once a watch, pick a system to fail at the start of the next (−0:30).
-            </p>
-            <p className="p-small">Careful: every watch with a fix turns up a clue about you (one of your real crew file answers), shown at the meeting.</p>
-          </div>
-        </>
+        <Job label="You are the saboteur" title={`Sink the ${SUB}. Don't get caught.`} secret steps={[
+          <><b>Lie</b> when asked about your answers.</>,
+          <><b>Slip:</b> fail repairs on purpose.</>,
+          <><b>Loosen a bolt:</b> break a room next watch (−0:30).</>,
+        ]}>
+          <Fine>Act like crew. Each fix reveals one of your real answers.</Fine>
+        </Job>
       ) : (
-        <div className="tb-card pop">
-          <span className="lbl">Crew</span>
-          <h3>Keep the {SUB} afloat.</h3>
-          <p>
-            {view.tb?.saboteur_mode
-              ? "Fix what breaks, and find the saboteur before the air runs out. Each fix turns up a clue about them. At each meeting, check the clues against what you know about each other, then vote."
-              : "No saboteur this time. Fix what breaks and keep the air up for four watches to reach the surface."}
-          </p>
-        </div>
+        <Job label="You are crew" title={`Keep the ${SUB} afloat.`} steps={view.tb?.saboteur_mode ? ["Fix what breaks.", "Each fix reveals a clue.", "Find the saboteur and vote them out."] : ["Fix what breaks.", "Keep the air up for 4 watches."]} />
       )}
       <div className="spacer" />
       <button className="p-btn" disabled={busy} onClick={() => void run("tb_orders", { p_ready: true })}>
@@ -507,15 +525,14 @@ function Watch({ ctx, focus }: { ctx: Ctx; focus: boolean }) {
   if (!rep || !focus) {
     const done = rep?.solved
       ? rep.result === "ok"
-        ? `Fixed. ${rep.target_name ?? "Their"}'s answers are on the evidence board now. Watch the others.`
-        : "Out of tries. That repair failed. Watch the others."
+        ? `Fixed! ${rep.target_name ?? "Their"}'s answers are now on the evidence board.`
+        : "Out of tries. The repair failed."
       : LOOK.tb_watch;
     return <LookUp text={done}>{bolt}</LookUp>;
   }
-  const role = rep.kind === "wires" ? (rep.is_lead ? "panel" : "manual") : rep.is_lead ? "controls" : "log";
   return (
     <>
-      <Head left={`${PLACE_NAME[rep.place] ?? rep.place} · ${role}`} right={`Watch ${view.room.round}`} />
+      <Head left={PLACE_NAME[rep.place] ?? rep.place} right={`Watch ${view.room.round}`} />
       {rep.kind === "wires" ? rep.is_lead ? <WirePanel ctx={ctx} /> : <WireManual ctx={ctx} /> : rep.is_lead ? <Operator ctx={ctx} /> : <Guide ctx={ctx} />}
       {bolt}
     </>
@@ -526,9 +543,9 @@ function Watch({ ctx, focus }: { ctx: Ctx; focus: boolean }) {
 function Tries({ used, max, msg, cost }: { used: number; max: number; msg: string; cost: string }) {
   const left = Math.max(0, max - used);
   return (
-    <p className="p-small">
-      {msg && <b style={{ color: "var(--bad)" }}>{msg}. </b>}
-      {left} {left === 1 ? "try" : "tries"} left. Each wrong one costs {cost}; run out and the repair fails.
+    <p className="tb-fine">
+      {msg && <b className="bad">{msg}. </b>}
+      {left} {left === 1 ? "try" : "tries"} left · each miss −{cost}
     </p>
   );
 }
@@ -542,13 +559,16 @@ function WirePanel({ ctx }: { ctx: Ctx }) {
   const readers = rep.members.filter((m) => m !== rep.lead).map((m) => nameOf(view, m));
   return (
     <>
-      <div className="tb-card small">
-        <span className="lbl">Your job</span>
-        <p>
-          These wires are keyed to one crewmate. <b>{readers.join(" & ")}</b> {readers.length > 1 ? "have" : "has"} the manual: ask who. Then cut <b>that crewmate&apos;s favourite colour</b> and type <b>their spice level</b> (how spicy they like food, 1 to 9).
-        </p>
-      </div>
-      <span className="lbl">Wires · tap one to cut it</span>
+      <Job
+        title="Cut a wire. Type a code."
+        steps={[
+          <>Ask {readers.join(" & ")}: whose wires?</>,
+          <>Cut that person&apos;s <b>favourite colour</b>.</>,
+          <>Type their <b>spice level</b> (1–9).</>,
+        ]}
+      />
+      <Roles you="Wires + keypad" other={readers.join(" & ")} theirs="Whose wires" />
+      <span className="lbl">Wires · tap to cut</span>
       <div className="tb-wires">
         {WIRE_COLOURS.map((c) => (
           <button key={c} className={`tb-wire ${c}${cut === c ? " cut" : ""}`} style={{ "--wc": WIRE_HEX[c] } as CSSProperties} aria-label={`${c} wire`} aria-pressed={cut === c} onClick={() => setCut(cut === c ? null : c)}>
@@ -556,7 +576,7 @@ function WirePanel({ ctx }: { ctx: Ctx }) {
           </button>
         ))}
       </div>
-      <span className="lbl">Code lock · their spice level (1 to 9)</span>
+      <span className="lbl">Code · their spice level</span>
       <div className="tb-lcd">{code || "_"}</div>
       <div className="tb-keys">
         {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => (
@@ -584,28 +604,29 @@ function WireManual({ ctx }: { ctx: Ctx }) {
   const rep = view.tb!.mine!.repair!;
   const who = rep.target_name ?? "?";
   const mine = who === nameOf(view, view.me);
+  const whose = mine ? "your" : `${who}'s`;
   return (
     <>
-      <div className="tb-card">
-        <span className="lbl">Repair manual</span>
-        <p className="riddle">
-          These wires are keyed to <b>{mine ? "you" : who}</b>.
-        </p>
-        <p className="riddle">
-          1. Cut the wire in <b>{mine ? "your" : `${who}'s`} favourite colour</b>.
-          <br />
-          2. The code is <b>{mine ? "your" : `${who}'s`} spice level</b>: how spicy {mine ? "you like" : "they like"} food, 1 to 9.
-        </p>
-        {rep.hint && (
-          <p>
-            From the crew file: the colour is <b>not {rep.hint.not.join(" or ")}</b>, and the number is <b>{rep.hint.parity}</b>.
-          </p>
-        )}
-      </div>
-      <p className="p-small">
-        You can&apos;t see the panel: tell {rep.lead_name} what to cut and type.{" "}
-        {mine ? "These are your own answers." : `Not sure? Think about what you know of ${who}, or ask them across the room. If ${who} is the saboteur, they may lie.`}
-      </p>
+      <Job title={`Tell ${rep.lead_name} what to cut and type.`}>
+        <dl className="tb-facts">
+          <dt>Wires belong to</dt>
+          <dd>{mine ? "You" : who}</dd>
+          <dt>Cut</dt>
+          <dd>{whose} favourite colour</dd>
+          <dt>Code</dt>
+          <dd>{whose} spice level (1–9)</dd>
+          {rep.hint && (
+            <>
+              <dt>Clue</dt>
+              <dd>
+                Not {rep.hint.not.join(" or ")} · {rep.hint.parity} number
+              </dd>
+            </>
+          )}
+        </dl>
+      </Job>
+      <Roles you="Whose wires" other={rep.lead_name} theirs="Wires + keypad" />
+      <Fine>{mine ? "It's you: give your own answers." : `Not sure? Ask ${who}. If they're the saboteur, they may lie.`}</Fine>
       <Tries used={rep.tries} max={3} msg={rep.msg} cost="0:10" />
     </>
   );
@@ -616,27 +637,20 @@ function Guide({ ctx }: { ctx: Ctx }) {
   const rep = ctx.view.tb!.mine!.repair!;
   return (
     <>
-      <div className="tb-card">
-        <span className="lbl">{ROOMS[rep.place]?.guide ?? "Override"} · the question</span>
+      <Job title={`Help ${rep.lead_name} pick ${rep.target_name}'s answer.`} steps={[`Ask ${rep.lead_name} to read the answers out.`, ...(rep.struck ? ["Rule out the one below."] : []), `Agree which sounds like ${rep.target_name}.`]} />
+      <Roles you="The question + a clue" other={rep.lead_name ?? ""} theirs="The answers" />
+      <div className="tb-card small">
+        <span className="lbl">The question</span>
         <p className="riddle">{rep.question}</p>
       </div>
       {rep.struck && (
         <div className="tb-card small">
-          <span className="lbl">Your log</span>
+          <span className="lbl">Rule out</span>
           <p>
-            {rep.struck.owner ? (
-              <>
-                “{rep.struck.a}” is <b>{rep.struck.owner}</b>&apos;s answer, not {rep.target_name}&apos;s. Tell {rep.lead_name} to rule it out.
-              </>
-            ) : (
-              <>
-                “{rep.struck.a}” is a decoy: nobody wrote it. Tell {rep.lead_name} to rule it out.
-              </>
-            )}
+            “{rep.struck.a}” <span className="tb-why">({rep.struck.owner ? `${rep.struck.owner}'s answer` : "nobody wrote it"})</span>
           </p>
         </div>
       )}
-      <p className="p-small">{rep.lead_name} has the answers and presses one. Ask them to read the answers out, and decide together which sounds like {rep.target_name}.</p>
       <Tries used={rep.wrong.length} max={rep.max_wrong} msg={rep.msg} cost="0:15" />
     </>
   );
@@ -649,13 +663,12 @@ function Operator({ ctx }: { ctx: Ctx }) {
   const guides = rep.members.filter((m) => m !== rep.lead).map((m) => nameOf(view, m));
   return (
     <>
-      <div className="tb-card">
-        <span className="lbl">{ROOMS[rep.place]?.guide ?? "Override"} · the question</span>
+      <Job title={`Tap ${rep.target_name}'s real answer.`} steps={[<>Read the answers out to {guides.join(" & ")}.</>, "They can rule one out.", "Only one is right."]} />
+      <Roles you="The answers" other={guides.join(" & ")} theirs="The question + a clue" />
+      <div className="tb-card small">
+        <span className="lbl">The question</span>
         <p className="riddle">{rep.question}</p>
       </div>
-      <p className="p-small">
-        One of these is {rep.target_name}&apos;s real answer. The others are other crewmates&apos; answers or decoys. {guides.join(" & ")}&apos;s log rules one out: read these out and talk it through.
-      </p>
       <div className="tb-opts">
         {(rep.options ?? []).map((o, i) => {
           const wrong = rep.wrong.includes(i);
@@ -675,23 +688,17 @@ function BoltPanel({ ctx }: { ctx: Ctx }) {
   const { view, run, busy } = ctx;
   const mine = view.tb?.mine;
   return (
-    <div className="tb-card secret">
-      <span className="lbl">Saboteur · loosen a bolt</span>
-      {mine?.bolt ? (
-        <p>Done. The {PLACE_NAME[mine.bolt]?.toLowerCase() ?? mine.bolt} gives way next watch.</p>
-      ) : (
-        <>
-          <p>What fails at the start of next watch?</p>
-          <div className="tb-opts row">
-            {BOLT_PLACES.map((p) => (
-              <button key={p} className="p-btn2" disabled={busy} onClick={() => void run("tb_bolt", { p_place: p })}>
-                {(PLACE_NAME[p] ?? p).replace(" room", "").replace(" bay", "").replace(" tanks", "")}
-              </button>
-            ))}
-          </div>
-        </>
+    <Job label="Saboteur only · loosen a bolt" secret title={mine?.bolt ? `The ${PLACE_NAME[mine.bolt]?.toLowerCase() ?? mine.bolt} breaks next watch.` : "Pick a room to break next watch."}>
+      {!mine?.bolt && (
+        <div className="tb-opts row">
+          {BOLT_PLACES.map((p) => (
+            <button key={p} className="p-btn2" disabled={busy} onClick={() => void run("tb_bolt", { p_place: p })}>
+              {(PLACE_NAME[p] ?? p).replace(" room", "").replace(" bay", "").replace(" tanks", "")}
+            </button>
+          ))}
+        </div>
       )}
-    </div>
+    </Job>
   );
 }
 
@@ -703,11 +710,11 @@ function Hands({ ctx, now }: { ctx: Ctx; now: () => number }) {
     const text =
       h.kind === "riddle"
         ? h.ok
-          ? `It was ${nameOf(ctx.view, h.subject)}. Cleared: not the saboteur. Watch the TV.`
-          : "No majority. The computer can't vouch for anyone this time. Watch the TV."
+          ? `It was ${nameOf(ctx.view, h.subject)}: cleared, not the saboteur.`
+          : "No majority. Nobody is cleared."
         : h.ok
-          ? "Done. Watch the TV."
-          : "Out of time. Watch the TV.";
+          ? "Done."
+          : "Out of time.";
     return <LookUp text={text} />;
   }
   if (h.kind === "riddle") return <Riddle ctx={ctx} />;
@@ -726,35 +733,35 @@ function Riddle({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head left="All hands · identity check" />
-      <div className="tb-card">
-        <span className="lbl">Cleared crew file · name scrambled</span>
+      {isMe ? (
+        <Job title="This is your file. Keep a straight face." steps={["Don't give it away.", "You don't guess this time."]} />
+      ) : (
+        <Job title="Whose file is this?" steps={["Read it below.", "Don't ask: guess from what you know.", "Tap a name."]}>
+          <Fine>Whoever wrote it is not the saboteur. If most of you are right, they&apos;re cleared.</Fine>
+        </Job>
+      )}
+      <div className="tb-card small">
+        <span className="lbl">Crew file · name hidden</span>
         {(h.riddle ?? []).map((l, i) => (
           <p key={i} className="riddle">
             {l}
           </p>
         ))}
-        <p>Who am I?</p>
       </div>
-      {isMe ? (
+      {!isMe && (
         <>
-          <p className="tb-q">This is your file.</p>
-          <p className="p-small">
-            Keep a straight face and don&apos;t give it away: security only clears you if the others recognise you from your answers. You don&apos;t guess this time.
-          </p>
-        </>
-      ) : (
-        <>
-      <p className="p-small">
-        Security says whoever wrote this is not the saboteur. Who wrote it? Don&apos;t ask: work it out from what you know of each other. If most of you are right, they&apos;re cleared on the evidence board.
-      </p>
-      <div className="tb-opts">
-        {view.players.map((p) => (
-          <button key={p.id} className={`p-btn2${mine === p.id ? " on" : ""}`} disabled={busy} onClick={() => void run("tb_riddle", { p_target: p.id })}>
-            {p.id === view.me ? `${p.name} (me)` : p.name}
-          </button>
-        ))}
-      </div>
-      <p className="p-small">{mine ? `You said ${nameOf(view, mine)}. You can change it until everyone has answered (${left} to go).` : "Tap a name."}</p>
+          <div className="tb-opts">
+            {view.players.map((p) => (
+              <button key={p.id} className={`p-btn2${mine === p.id ? " on" : ""}`} disabled={busy} onClick={() => void run("tb_riddle", { p_target: p.id })}>
+                {p.id === view.me ? `${p.name} (me)` : p.name}
+              </button>
+            ))}
+          </div>
+          {mine && (
+            <Fine>
+              You said {nameOf(view, mine)}. You can change it ({left} still to guess).
+            </Fine>
+          )}
         </>
       )}
     </>
@@ -772,8 +779,8 @@ function Pipes({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head left="All hands · ballast" />
-      <p className="tb-q">Make one orange path from the sea intake to the tank, on the TV.</p>
-      <span className="lbl">Your map · row {see + 1} of the route</span>
+      <Job title="Connect the pipes on the TV." steps={[<>Tell <b>{who(see, 1)}</b> how row {see + 1} should look.</>, <>Turn row {turn + 1} as <b>{who(turn, 0)}</b> says.</>]} />
+      <span className="lbl">Your map · how row {see + 1} should look</span>
       <div className="tb-ptiles">
         {[0, 1, 2].map((c) => (
           <div key={c} className="ptile">
@@ -781,10 +788,8 @@ function Pipes({ ctx }: { ctx: Ctx }) {
           </div>
         ))}
       </div>
-      <p className="p-small">
-        This is how row {see + 1} should look. Only the orange pipes matter. Tell <b>{who(see, 1)}</b>: they turn row {see + 1}.
-      </p>
-      <span className="lbl">Your valves · they turn row {turn + 1} on the TV</span>
+      <Fine>Only the orange pipes matter.</Fine>
+      <span className="lbl">Your valves · tap to turn row {turn + 1}</span>
       <div className="tb-ptiles">
         {[0, 1, 2].map((c) => {
           const i = turn * 3 + c;
@@ -795,9 +800,7 @@ function Pipes({ ctx }: { ctx: Ctx }) {
           );
         })}
       </div>
-      <p className="p-small">
-        Tap a valve to turn that pipe a quarter turn. <b>{who(turn, 0)}</b> {who(turn, 0).includes("&") ? "have" : "has"} the map for row {turn + 1}: listen to them. Done when the water flows all the way through.
-      </p>
+      <Fine>Done when water flows from Sea in to Tank.</Fine>
     </>
   );
 }
@@ -942,15 +945,15 @@ function Leak({ ctx, now }: { ctx: Ctx; now: () => number }) {
   return (
     <>
       <Head left="Hull breach" right={`Water ${Math.round(water)}%`} />
-      <p className="tb-q">{info.title}</p>
-      <p className="p-small">Everyone has a different job. Together, get the water down to 0% before it reaches 100%.</p>
+      <Job title={info.title}>
+        <Fine>Everyone has a different job. Get the water to 0% before 100%.</Fine>
+      </Job>
       {job !== "hatch" && sensor === "off" && (
         <button className="p-btn2" onClick={() => void askSensor()}>
           {job === "blow" ? "Use the microphone" : job === "pump" ? "Use shaking" : "Use tilting"}
         </button>
       )}
-      {sensor === "on" && <p className="p-small">{info.how}</p>}
-      {sensor === "denied" && <p className="p-small">No sensor here. Use the screen instead.</p>}
+      {sensor === "denied" && <Fine>No sensor here. Use the screen instead.</Fine>}
       {job === "pump" && (
         <button className="tb-pump" onPointerDown={() => (work.current += 1)}>
           Pump
@@ -978,14 +981,14 @@ function Leak({ ctx, now }: { ctx: Ctx; now: () => number }) {
           {sensor !== "on" && <input type="range" min={0} max={100} value={bubble} onChange={(e) => setBubble(+e.target.value)} aria-label="Level" />}
         </>
       )}
-      <p className="p-small">{info.fallback}</p>
+      <Fine>{sensor === "on" ? info.how : info.fallback}</Fine>
       <AirLine view={view} now={now} />
     </>
   );
 }
 
 function AirLine({ view, now }: { view: View; now: () => number }) {
-  return <p className="p-small">Air {fmtAir(airNow(view, now()))}</p>;
+  return <Fine>Air {fmtAir(airNow(view, now()))}</Fine>;
 }
 
 // ---------- the vote ----------
@@ -997,8 +1000,7 @@ function Vote({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head left="Vote" />
-      <p className="tb-q">Who do you vote off the sub?</p>
-      <p className="p-small">Pick who you think is the saboteur, or Nobody yet. Whoever gets the most votes is voted out (through the airlock); a tie means nobody. The wrong person costs everyone a minute of air.</p>
+      <Job title="Who is the saboteur?" steps={["Most votes is out.", "A tie: nobody is out.", "Wrong person: −1:00 of air."]} />
       <div className="tb-opts">
         {others.map((p) => (
           <button key={p.id} className={`p-btn2${pick === p.id ? " on" : ""}`} onClick={() => setPick(p.id)}>
@@ -1013,7 +1015,7 @@ function Vote({ ctx }: { ctx: Ctx }) {
       <button className="p-btn" disabled={!pick || busy} onClick={() => void run("tb_vote", { p_target: pick })}>
         Vote
       </button>
-      {view.tb?.mine?.role === "saboteur" && <p className="p-small">Steer it. If it ties, nobody goes in.</p>}
+      {view.tb?.mine?.role === "saboteur" && <Fine>Steer the vote. A tie saves you.</Fine>}
     </>
   );
 }
