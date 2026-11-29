@@ -6,10 +6,7 @@
 // browser allows it, which is straight away where the site may autoplay (see the
 // README) and otherwise on the first click or key press on the TV page.
 
-import { NARRATION } from "./content";
-import { TB_NARRATION } from "./trapped";
-
-const LINES: Record<string, string> = { ...NARRATION, ...TB_NARRATION };
+import { LINES, lineWords, spokenWord } from "./lines";
 
 // volume is the master volume (0 to 100) for everything the TV plays: music, the narrator and the
 // sound effects. muted silences all of it at once (and stops the narrator mid-line).
@@ -101,7 +98,7 @@ class Loop {
 // Each story's music: the manor's ambience and Trapped Below's deep-water ambience.
 export type Track = "marlowe" | "deep";
 
-class Sound {
+export class Sound {
   settings: SoundSettings = { ...DEFAULTS };
   private listeners = new Set<Listener>();
   private phase = "join";
@@ -150,18 +147,19 @@ class Sound {
   }
 
   set(patch: Partial<SoundSettings>) {
+    const wasHeld = this.held();
     this.settings = { ...this.settings, ...patch };
     try {
       localStorage.setItem(KEY, JSON.stringify(this.settings));
     } catch {
       // Not saved; fine.
     }
-    if (patch.narrator === false || patch.muted === true) this.stopVoice();
-    // Turning the sound or the narrator back on reads the screen's lines again.
-    if ((patch.muted === false || patch.narrator === true) && this.audible() && this.settings.narrator && this.lastIds.length) {
-      this.say(this.lastIds);
-    }
+    // Mute and "Narrator off" pause the narrator where it is; turning it back on carries on from
+    // the same word. The volume slider only changes the level: it never stops or restarts a line.
+    const held = this.held();
+    if (held && !wasHeld) this.hold();
     this.applyLevels();
+    if (!held && wasHeld) this.release();
     this.listeners.forEach((fn) => fn(this.settings));
   }
 
@@ -195,10 +193,11 @@ class Sound {
   private allowed() {
     if (this.unlocked) return;
     this.unlocked = true;
-    // A screen the browser blocked before the click: read it now.
-    const waiting = this.blocked;
-    this.blocked = null;
-    if (waiting) this.say(waiting);
+    // A line the browser blocked before the click: read it now.
+    if (this.state === "blocked") {
+      this.state = "held";
+      if (!this.held()) this.release();
+    }
   }
 
   // The master level, 0 to 1 (0 when muted).
@@ -211,7 +210,8 @@ class Sound {
   // The narrator's voice and the synthesised effects follow the master volume straight away.
   private applyLevels() {
     const l = this.level();
-    this.voice.volume = l;
+    this.voice.volume = this.voiceGain ? 1 : l;
+    if (this.voiceGain) this.voiceGain.gain.value = l;
     // Set straight away: a ramp wouldn't move while the browser has the audio engine suspended.
     if (this.out && this.audio) {
       this.out.gain.cancelScheduledValues(this.audio.currentTime);
@@ -240,97 +240,203 @@ class Sound {
   }
 
   // ---------- narrator ----------
+  // One narrator for every story and screen. The TV says which lines the screen shows (narrate) and
+  // about one-off events (cue); the narrator reads them in order, once each. Its state is the only
+  // record of what is being said: the captions ask it which word is being spoken (spoken).
+  // - Recordings play on one audio element (browsers that trust an element once a click has started
+  //   it, like Safari, then let it play every line). A line with no recording, or one that fails to
+  //   load, is read by the browser's own voice, and the console says which file is missing.
+  // - Mute and "Narrator off" pause it mid-word; turning it back on resumes from there.
+  // - A new screen stops the old lines and starts its own. Nothing else starts or stops a line.
   private said = "";
+  private queue: string[] = [];
+  private at = 0;
+  // Bumped whenever the queue changes, so callbacks from an older queue do nothing.
   private run = 0;
-  // One element for every line: browsers that trust an element once a click has
-  // started it (Safari) then let it play each line.
+  private state: "idle" | "playing" | "held" | "blocked" = "idle";
   private voice: HTMLAudioElement;
-  private blocked: string[] | null = null;
-  // The current screen's lines, to read again when the sound comes back on.
-  private lastIds: string[] = [];
-  // What the narrator is saying right now, for the captions: a recording (its playback position),
-  // or the browser's voice (its word events, or an estimate from the time when there are none).
-  private live: { id: string; len: number; el?: HTMLAudioElement; base?: number; end?: number; at?: number; char?: number | null } | null = null;
+  private gap: ReturnType<typeof setTimeout> | null = null;
+  private cues: string[] = [];
+  // Lines whose recording is missing or broken: read by the browser's voice from then on.
+  private noRecording = new Set<string>();
+  // The browser's voice: which sentence of the line it's on, and a token to ignore cancelled utterances.
+  private sentence = 0;
+  private speech = 0;
+  // What the narrator is saying right now: a recording (its playback position), or the browser's
+  // voice (the sentence it's on, and the word if the voice reports word boundaries).
+  private live: { id: string; el?: HTMLAudioElement; from?: number; to?: number; word?: number | null } | null = null;
 
-  // How far through line `id` the narrator is, from 0 to 1, or null when it isn't saying it.
-  progress(id: string): number | null {
+  private held() {
+    return this.settings.muted || !this.settings.narrator;
+  }
+
+  // Which word of line `id` is being spoken: { word } when that's known (from the recording's word
+  // timings, or the browser voice's word events), { from, to } (a range of words) when only the
+  // sentence or the line is known, or null when the narrator isn't on this line.
+  spoken(id: string): { word: number } | { from: number; to: number } | null {
     const l = this.live;
-    if (!l || l.id !== id || !l.len) return null;
+    if (!l || l.id !== id) return null;
+    const n = lineWords(id).length;
     if (l.el) {
-      const d = l.el.duration;
-      return d && Number.isFinite(d) ? Math.min(1, l.el.currentTime / d) : 0;
+      const w = spokenWord(id, l.el.currentTime);
+      return w === null ? { from: 0, to: n - 1 } : { word: w };
     }
-    const est = Math.min(l.end ?? l.len, (l.base ?? 0) + ((performance.now() - (l.at ?? 0)) / 1000) * 14);
-    return Math.min(1, (l.char ?? est) / l.len);
+    if (l.word !== null && l.word !== undefined) return { word: l.word };
+    return { from: l.from ?? 0, to: l.to ?? n - 1 };
   }
 
-  // How many seconds into line `id`'s recording the narrator is, or null when it isn't playing that recording.
-  elapsed(id: string): number | null {
-    const l = this.live;
-    return l && l.id === id && l.el ? l.el.currentTime : null;
-  }
-
-  // Reads a screen's lines once. The TV calls this on every render; only a new screen starts it.
+  // A screen's lines. The TV calls this on every render; only a new screen (a new key) starts them.
   narrate(key: string, ids: string[]) {
     if (key === this.said) return;
     this.said = key;
-    this.lastIds = ids;
     this.cues = [];
-    this.say(ids);
+    this.start(ids);
   }
 
-  // One line on its own, for things that happen rather than screens (a repair fixed, the air running low).
-  // It waits for whatever the narrator is saying, and it isn't a new screen, so the screen's line isn't read again.
+  // One line on its own, for something that happened (a repair fixed, the air running low). It waits
+  // for the line being read, and it isn't a new screen, so the screen's own line isn't read again.
+  // While the narrator is paused it's dropped: it would be stale by the time it's heard.
   cue(id: string) {
-    if (this.speaking) {
-      if (!this.cues.includes(id)) this.cues.push(id);
+    if (this.held()) return;
+    if (this.state === "playing") {
+      if (!this.cues.includes(id) && this.queue[this.at] !== id) this.cues.push(id);
       return;
     }
-    this.say([id]);
+    this.start([id]);
   }
-  private cues: string[] = [];
 
-  private say(ids: string[]) {
-    this.blocked = null;
-    // stopVoice() starts a new run, so take the run number after it.
+  // Stop reading (someone skipped ahead on the TV). The next screen's lines start as usual.
+  stop() {
+    this.cues = [];
+    this.start([]);
+  }
+
+  // Whether a screen that moves on by itself (an intro, a briefing) may leave line `id`: yes, unless
+  // the narrator is reading it right now. Muted, switched off or blocked, it follows its own clock.
+  mayMoveOn(id: string) {
+    return !(this.state === "playing" && this.queue[this.at] === id);
+  }
+
+  // Told whenever the narrator starts, finishes, pauses or resumes a line.
+  onNarration(fn: () => void) {
+    this.narration.add(fn);
+    return () => void this.narration.delete(fn);
+  }
+  private narration = new Set<() => void>();
+  private emit() {
+    this.narration.forEach((fn) => fn());
+  }
+
+  private start(ids: string[]) {
     this.stopVoice();
+    this.run++;
+    this.queue = ids;
+    this.at = 0;
+    this.sentence = 0;
+    if (!ids.length) {
+      this.state = "idle";
+      this.emit();
+      return;
+    }
+    if (this.held()) {
+      this.state = "held";
+      this.emit();
+      return;
+    }
+    this.playAt();
+  }
+
+  private playAt() {
     const run = this.run;
-    if (!this.settings.narrator || !this.audible() || !ids.length) return;
+    if (this.at >= this.queue.length) {
+      this.state = "idle";
+      this.speaking = false;
+      this.emit();
+      const more = this.cues.splice(0);
+      if (more.length) this.start(more);
+      return;
+    }
+    const id = this.queue[this.at];
+    this.state = "playing";
     this.speaking = true;
-    this.voice.volume = this.level();
-    const next = (i: number) => {
+    this.emit();
+    if (this.noRecording.has(id)) return this.speakLine(id, 0);
+    const v = this.voice;
+    v.onplay = () => {
       if (run !== this.run) return;
-      if (i >= ids.length) {
-        this.speaking = false;
-        const more = this.cues.splice(0);
-        if (more.length) this.say(more);
-        return;
-      }
-      const done = () => {
-        this.radioOff();
-        this.live = null;
-        setTimeout(() => next(i + 1), 400);
-      };
-      const v = this.voice;
-      v.onplay = () => {
-        this.speaking = true;
-        this.live = { id: ids[i], len: (LINES[ids[i]] ?? "").length, el: v };
-        this.radioOn();
-      };
-      v.onended = done;
-      v.onerror = () => {
-        if (run === this.run) this.speak(ids[i], LINES[ids[i]] ?? "", run, done);
-      };
-      v.src = `/narration/${ids[i]}.mp3`;
-      v.play().catch((e: Error) => {
-        // The browser wants a click first: keep these lines for then.
-        if (e.name !== "NotAllowedError" || run !== this.run) return;
-        this.speaking = false;
-        this.blocked = ids.slice(i);
-        this.unlocked = false;
-      });
+      this.live = { id, el: v };
+      this.radioOn();
     };
-    next(0);
+    v.onended = () => {
+      if (run === this.run) this.lineDone();
+    };
+    v.onerror = () => {
+      if (run !== this.run) return;
+      this.noRecording.add(id);
+      console.warn(`Narration: /narration/${id}.mp3 is missing or can't be played, so the browser's voice reads "${id}".`);
+      this.speakLine(id, 0);
+    };
+    v.volume = this.voiceGain ? 1 : this.level();
+    v.src = `/narration/${id}.mp3`;
+    this.playVoice(run);
+  }
+
+  private playVoice(run: number) {
+    this.voice.play().catch((e: Error) => {
+      // The browser wants a click first: the line starts on the first click (see allowed()).
+      if (e.name !== "NotAllowedError" || run !== this.run) return;
+      this.state = "blocked";
+      this.speaking = false;
+      this.unlocked = false;
+      this.emit();
+    });
+  }
+
+  private lineDone() {
+    this.radioOff();
+    this.live = null;
+    this.at++;
+    this.sentence = 0;
+    this.emit();
+    const run = this.run;
+    this.gap = setTimeout(() => {
+      this.gap = null;
+      if (run === this.run && this.state === "playing") this.playAt();
+    }, 400);
+  }
+
+  // Pause mid-line (mute, or the narrator switched off). The captions stay on the word it stopped at.
+  private hold() {
+    if (this.state !== "playing") return;
+    this.state = "held";
+    this.speaking = false;
+    if (this.gap) clearTimeout(this.gap);
+    this.gap = null;
+    this.voice.pause();
+    if (this.live && !this.live.el) {
+      this.speech++;
+      window.speechSynthesis?.cancel();
+    }
+    this.radioOff();
+    this.emit();
+  }
+
+  // Carry on from where it was held: the same word of a recording, the same sentence for the browser's voice.
+  private release() {
+    if (this.state !== "held") return;
+    if (this.at >= this.queue.length) return this.playAt();
+    const id = this.queue[this.at];
+    const v = this.voice;
+    if (this.live?.id === id && this.live.el && v.currentTime > 0 && !v.ended) {
+      this.state = "playing";
+      this.speaking = true;
+      v.volume = this.voiceGain ? 1 : this.level();
+      this.playVoice(this.run);
+    } else if (this.live?.id === id && !this.live.el) {
+      this.state = "playing";
+      this.speaking = true;
+      this.speakLine(id, this.sentence);
+    } else this.playAt();
   }
 
   // ---------- the captain's radio ----------
@@ -339,6 +445,7 @@ class Sound {
   private radio = false;
   private radioWet: GainNode | null = null;
   private radioDry: GainNode | null = null;
+  private voiceGain: GainNode | null = null;
   private hiss: { src: AudioBufferSourceNode; gain: GainNode; iv: ReturnType<typeof setInterval> } | null = null;
   setRadio(on: boolean) {
     if (on === this.radio) return;
@@ -373,8 +480,15 @@ class Sound {
       this.radioDry = c.createGain();
       this.radioWet.gain.value = this.radio ? 0.9 : 0;
       this.radioDry.gain.value = this.radio ? 0 : 1;
-      src.connect(hp).connect(lp).connect(mid).connect(drive).connect(this.radioWet).connect(c.destination);
-      src.connect(this.radioDry).connect(c.destination);
+      // Once the voice goes through Web Audio, the master volume is applied here (the element's own
+      // volume doesn't reach a Web Audio graph in every browser), so the element plays at full volume.
+      const gain = c.createGain();
+      gain.gain.value = this.level();
+      gain.connect(c.destination);
+      src.connect(hp).connect(lp).connect(mid).connect(drive).connect(this.radioWet).connect(gain);
+      src.connect(this.radioDry).connect(gain);
+      this.voiceGain = gain;
+      this.voice.volume = 1;
     } catch {
       // No Web Audio routing here: the captain just sounds clean.
     }
@@ -417,44 +531,67 @@ class Sound {
 
   private stopVoice() {
     this.radioOff();
-    this.run++;
+    if (this.gap) clearTimeout(this.gap);
+    this.gap = null;
     const v = this.voice;
     v.onplay = v.onerror = v.onended = null;
     v.pause();
+    this.speech++;
     window.speechSynthesis?.cancel();
     this.speaking = false;
     this.live = null;
   }
 
-  // Fallback: the browser's voice, a sentence at a time.
-  private speak(id: string, text: string, run: number, done: () => void) {
+  // Fallback: the browser's voice, a sentence at a time, starting at sentence `from`.
+  private speakLine(id: string, from: number) {
     const synth = window.speechSynthesis;
-    if (!synth || !text) return done();
+    const text = LINES[id] ?? "";
+    const run = this.run;
+    const token = ++this.speech;
+    if (!synth || !text) return this.lineDone();
     const voice = britishMale(synth);
-    const lines = (text.match(/[^.!?]+[.!?]+["”’]?/g) ?? [text]).map((l) => l.trim());
-    // Where each sentence starts in the whole line, so the captions can follow along.
-    let from = 0;
-    const starts = lines.map((l) => {
-      const at = Math.max(0, text.indexOf(l, from));
-      from = at + l.length;
-      return at;
+    const sentences = (text.match(/[^.!?]+[.!?]+["”’]?/g) ?? [text]).map((l) => l.trim());
+    // Each sentence's first and last word in the line, and where each word starts, so the captions can follow.
+    const words = lineWords(id);
+    const wordAt: number[] = [];
+    let c = 0;
+    for (const w of words) {
+      c = text.indexOf(w, c);
+      wordAt.push(c);
+      c += w.length;
+    }
+    let w0 = 0;
+    const ranges = sentences.map((l) => {
+      const n = l.split(/\s+/).filter(Boolean).length;
+      const r = [w0, Math.min(words.length - 1, w0 + n - 1)];
+      w0 += n;
+      return r;
     });
     const say = (i: number) => {
-      if (run !== this.run) return;
-      if (i >= lines.length) return done();
-      const u = Object.assign(new SpeechSynthesisUtterance(lines[i]), { lang: "en-GB", rate: 0.95, pitch: 1, volume: this.level() });
+      if (token !== this.speech || run !== this.run) return;
+      if (i >= sentences.length) return this.lineDone();
+      this.sentence = i;
+      const u = Object.assign(new SpeechSynthesisUtterance(sentences[i]), { lang: "en-GB", rate: 0.95, pitch: 1, volume: this.level() });
       if (voice) u.voice = voice;
       u.onstart = () => {
+        if (token !== this.speech) return;
         this.speaking = true;
-        this.live = { id, len: text.length, base: starts[i], end: starts[i] + lines[i].length, at: performance.now(), char: null };
+        this.live = { id, from: ranges[i][0], to: ranges[i][1], word: null };
       };
       u.onboundary = (e) => {
-        if (this.live?.id === id && e.name === "word") this.live.char = starts[i] + e.charIndex;
+        if (token !== this.speech || this.live?.id !== id || e.name !== "word") return;
+        const at = wordAt[ranges[i][0]] + e.charIndex;
+        let k = ranges[i][0];
+        while (k < ranges[i][1] && wordAt[k + 1] <= at) k++;
+        this.live.word = k;
       };
-      u.onend = u.onerror = () => setTimeout(() => say(i + 1), /[?!]$/.test(lines[i]) ? 450 : 320);
+      u.onend = u.onerror = () => {
+        if (token !== this.speech) return;
+        setTimeout(() => say(i + 1), /[?!]$/.test(sentences[i]) ? 450 : 320);
+      };
       synth.speak(u);
     };
-    say(0);
+    say(from);
   }
 
   // ---------- sound effects ----------
@@ -779,6 +916,10 @@ function britishMale(synth: SpeechSynthesis) {
 
 let instance: Sound | null = null;
 export function sound(): Sound {
-  instance ??= new Sound();
+  if (!instance) {
+    instance = new Sound();
+    // For the browser tests (tests/), which check the narrator's state on a real page.
+    (window as unknown as { __gatheringSound?: Sound }).__gatheringSound = instance;
+  }
   return instance;
 }

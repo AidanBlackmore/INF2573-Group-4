@@ -8,8 +8,8 @@ import { secondsSince, storyProps, track, winnerOf } from "@/lib/analytics";
 import { deep, shake } from "@/lib/gathering/deep";
 import { nameOf, playerOf, type Player, type TbRepair, type View } from "@/lib/gathering/game";
 import { sound } from "@/lib/gathering/sound";
-import { BRIEF_BEATS, COMPARTMENTS, FIELDS, PIPE_PATH, PIPE_TYPE, PLACE_NAME, SUB, TB_NARRATION, TB_TITLE, beatAt, bg, drillPairs, facePic, fmtAir, type Place } from "@/lib/gathering/trapped";
-import { Caption, colorOf } from "../_ui/bits";
+import { BRIEF_BEATS, COMPARTMENTS, FIELDS, PIPE_PATH, PIPE_TYPE, PLACE_NAME, SUB, TB_TITLE, beatAt, bg, drillPairs, facePic, fmtAir, type Place } from "@/lib/gathering/trapped";
+import { Caption, colorOf, useNarratedStep } from "../_ui/bits";
 
 type Props = {
   view: View;
@@ -113,7 +113,7 @@ function Captain({ id }: { id: string }) {
     <p className="tb-intercom" data-line={id}>
       <span className="lbl">Captain · intercom</span>
       <span>
-        <Caption id={id} text={TB_NARRATION[id]} />
+        <Caption id={id} />
       </span>
     </p>
   );
@@ -299,9 +299,13 @@ export { PipeTile };
 
 // ---------- the screens ----------
 
+const BRIEF_IDS = BRIEF_BEATS.map((b) => b.id);
+
 export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl }: Props) {
   useClock();
   const now = nowFn();
+  // The briefing's card: on the clock (BRIEF_BEATS), but never moving on while the captain is still talking.
+  const briefStep = useNarratedStep(BRIEF_IDS, view.room.phase === "tb_brief" ? beatAt((now - new Date(view.room.phase_at).getTime()) / 1000) : 0);
   const tb = view.tb;
   if (!tb) return null;
   const phase = view.room.phase;
@@ -312,7 +316,7 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
 
   if (phase === "tb_brief") {
     if (tb.stage === "talk") {
-      const beat = beatAt(age(view.room.phase_at));
+      const beat = Math.min(BRIEF_BEATS.length - 1, briefStep);
       const skips = tb.skip.length;
       body = (
         <>

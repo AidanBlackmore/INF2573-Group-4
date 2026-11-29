@@ -80,7 +80,7 @@ Sound: the deep-water ambience loops all game. Each room of the sub has its own 
   - `public/audio/deep.mp3`: Trapped Below's deep-water ambience. It plays on its page in the story browser and all game inside the story, under the captain.
   - `public/trapped/`: Trapped Below's art: `bg/` (the rooms of the sub), `crew/` (the six crew portraits), `kit/` (brass and steel buttons, panels, the air tank, the porthole) and `sub.webp` (the blueprint).
   - Both loop by crossfading the end of the track into the start. Switching stories fades one out and the other in.
-  - `public/narration/<line>.mp3`: the narrator (ElevenLabs, "Harry"). One file per line in `NARRATION` in `content.ts`. If a file is missing, the browser's own voice reads that line. The intro's four lines (`intro-1` to `intro-4`) aren't recorded yet, so for now the browser reads them. Trapped Below's captain (ElevenLabs, "Oswald") is `tb-*.mp3`, one file per line in `TB_NARRATION` in `trapped.ts`.
+  - `public/narration/<line>.mp3`: the narrator (ElevenLabs, "Harry") and Trapped Below's captain (ElevenLabs, "Oswald", `tb-*.mp3`). One file per line in `LINES` (`lib/gathering/lines.ts`, which gathers `NARRATION` from `content.ts` and `TB_NARRATION` from `trapped.ts`). See **Narration** below.
   - `public/sfx/<name>.mp3` (optional): recorded sound effects (`thunder`, `lock`, `chime`, `scream`, `sting`, `gavel`, `bark`, `heartbeat`, `tick`). Without them, the sounds are synthesised in the browser.
 
 ## Privacy and server rules
@@ -254,6 +254,33 @@ The music and narrator are on by default, but browsers don't let a website play 
 - **Firefox:** click the icon left of the address and set **Autoplay** to **Allow Audio and Video**.
 
 Without it, sound starts on the first click or key press anywhere on the TV page (for example **We're in**), and any narration that was due is read then.
+
+## Narration
+
+- **One list of lines.** `LINES` in [`lib/gathering/lines.ts`](lib/gathering/lines.ts) holds every narrated line, word for word. Each line's text is both what its recording says and what the TV shows as its caption (`<Line id="…" />` takes only an id). Headings on screen (the story title, a chapter's hour and name) aren't read out.
+- **One narrator.** `sound()` in `lib/gathering/sound.ts` reads a screen's lines once, in order. Mute and **Narrator off** pause it mid-word and carry on from the same word. The volume slider only changes the level; it never stops or restarts a line. Screens that move on by themselves (Marlowe's intro, Trapped Below's briefing) wait for the line being read (`useNarratedStep`); **Next** and **Skip** stop it.
+- **Captions** light up the word being spoken from the recording's playback position and the word timings in `lib/gathering/captions.ts`. For a line read by the browser's voice they follow its word events, or light up the sentence it's on if the voice doesn't report words.
+- **Missing recordings** are listed in `UNRECORDED` in `lines.ts`; the browser's voice reads them, and the console names any file that is missing or won't play.
+- **Adding or replacing a recording:**
+  1. Save it as `public/narration/<id>.mp3`. It must say exactly the line's text (change the text in `content.ts` or `trapped.ts` if it should change).
+  2. Take the id off `UNRECORDED`.
+  3. Re-make the word timings: `pip install pocketsphinx` once, then `python3 scripts/narration-times.py` (needs ffmpeg).
+  4. Run the tests. For a Trapped Below briefing line, also update `BRIEF_BEATS`/`BRIEF_SECS` and `tb_brief_secs()` in the SQL. For a Marlowe intro line, set its `secs` in `lib/gathering/onboarding.ts` to at least the recording's length.
+
+## Tests
+
+```bash
+npm test
+```
+
+```bash
+npm run test:audio
+```
+
+- `npm test` (Vitest) checks the narration content and the narrator.
+  - **Content** (`tests/narration.test.ts`): every line has a recording or is listed as unrecorded, every recording belongs to a line and decodes end to end (with ffmpeg), the word timings fit their lines, and every line id the screens use exists.
+  - **Narrator** (`tests/sound.test.ts`, with a fake audio element and a fake browser voice): playback order, no restart on re-render or volume change, mute and narrator off pause and resume in place, one-off lines queue, missing files fall back to the browser's voice, blocked autoplay, the timed screens waiting for the narrator, and the master volume reaching narrator, music and effects.
+- `npm run test:audio` plays every recording to the end in Chromium (needs Playwright).
 
 ## Deploy to Vercel
 

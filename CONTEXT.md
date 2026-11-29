@@ -74,7 +74,9 @@ TV route `/` (also `/host`); phones use `/play/CODE` (QR link, joins straight aw
 | `app/gathering.css` | The design system |
 | `lib/gathering/content.ts` | All story text: stories, questions, chapters, narration lines, rooms, locks |
 | `lib/gathering/game.ts` | `View` types, `useGame` (live view), `act()` RPC helper, timers |
-| `lib/gathering/sound.ts` | Music loops with crossfade, narrator (recordings in `public/narration/`, browser voice fallback), synthesised sound effects |
+| `lib/gathering/sound.ts` | Music loops with crossfade, the narrator (recordings in `public/narration/`, browser voice fallback), synthesised sound effects |
+| `lib/gathering/lines.ts`, `captions.ts` | Every narrated line (text = recording = caption), the unrecorded list, word timings |
+| `tests/` | `npm test` (narration content, narrator lifecycle, master volume) and `npm run test:audio` (every recording played in Chromium) |
 | `app/host/trapped.tsx` | Trapped Below on the TV: every `tb_*` screen, the blueprint, room backdrop, its sound and analytics hook (`useTrappedTv`) |
 | `app/play/[code]/trapped.tsx` | Trapped Below on the phone: look-up screens, hatch, crew file, orders, repairs, emergencies (shake/mic/tilt sensors), vote |
 | `app/trapped.css` | Trapped Below's look, scoped to `[data-world="deep"]` |
@@ -95,11 +97,11 @@ TV route `/` (also `/host`); phones use `/play/CODE` (QR link, joins straight aw
 - **On by default:** no "turn on sound" button (the user asked for none). Browsers still block sound until the page gets a click or key press, unless the site is allowed to autoplay.
   - **Zero clicks:** set the TV laptop's browser to allow sound for the site once. The README's "Sound on the TV" section has the steps.
   - **Otherwise:** the first click or key press anywhere on the TV wakes the audio engine and starts every audio element once (Safari needs that). Lines blocked before then are read at that moment.
-- **Narrator:** reads every `[data-line]` on the TV screen once per screen.
-- **Captions:** every narrated line is captioned word by word (`Caption` in `app/_ui/bits.tsx`), TikTok style: the spoken word is highlighted, words still to come are dimmed. Lines with word timings (`WORD_TIMES` in `lib/gathering/captions.ts`) follow the recording exactly; others use `sound().progress(id)` (the recording's playback position, or the browser voice's word events).
+- **Narrator:** reads every `[data-line]` on the TV screen once per screen. One narrator (`sound()`), one list of lines (`LINES` in `lib/gathering/lines.ts`: each text is exactly what the recording says and what the caption shows). Mute and **Narrator off** pause it mid-word and resume there; the volume slider never restarts a line. The Marlowe intro and the Trapped Below briefing wait for the line being read (`useNarratedStep`). The README's **Narration** section explains adding a recording.
+- **Captions:** every narrated line is captioned word by word (`Caption` in `app/_ui/bits.tsx`), TikTok style: the spoken word is highlighted, words still to come are dimmed. Recorded lines follow the playback position and `WORD_TIMES` (`lib/gathering/captions.ts`, made by `scripts/narration-times.py`); lines read by the browser's voice follow its word events, or light up the whole sentence when it reports none. `sound().spoken(id)` is the single source.
 - **One-off lines** (`sound().cue()`: a repair fixed or failed, low air) wait for the line being read and never restart the screen's line. Before November 2026 they were cut off within a second.
 - **Music:** ducks under the narrator and during lock solving.
-- **Mute and volume (TV bar):** the slider is a master volume for everything the TV plays (music at a quarter of it, the narrator, effects, Trapped Below's room sounds), applied live. Mute silences all of it at once, stops the narrator mid-line, and turns red; unmuting reads the screen's line again. Settings are saved per browser (`gathering:sound:v2`). Phones have their own quiet room sounds and vibration, not controlled by the TV.
+- **Mute and volume (TV bar):** the slider is a master volume for everything the TV plays (music at a quarter of it, the narrator, effects, Trapped Below's room sounds and the captain's radio), applied live. Mute silences all of it at once, pauses the narrator mid-word and says **Muted** (red); unmuting carries on from the same word. Settings are saved per browser (`gathering:sound:v2`). Phones have their own quiet room sounds and vibration, not controlled by the TV.
 - **"Look at your phone" on the TV:** Trapped Below's green banner (top right) and Marlowe's paper tag (bottom left) name who needs their phone right now and disappear as each person finishes.
 - **Trapped Below:** its deep-water ambience (`public/audio/deep.mp3`) plays in the browser and all game. The narrator is the captain (`tb-*.mp3`) through a radio filter. Room sounds, creaks, the heartbeat and the phones' chime are made in the browser (`lib/gathering/deep.ts`).
 
@@ -146,6 +148,7 @@ Things to know when testing:
 
 ## Open items
 
+- **Marlowe Manor narration:** six lines have no recording yet (`UNRECORDED` in `lib/gathering/lines.ts`): `book-1`, `book-2` (guest book) and `intro-1` to `intro-4` (intro). The browser's voice reads them. Record them, then follow the README's **Narration** steps.
 - **Trapped Below narration:** every captain line has a recording. Captions follow each recording word by word from `WORD_TIMES` in `lib/gathering/captions.ts` (made by force-aligning the recording with its text). When a recording or its wording changes, re-make its entry there, and for a briefing line also update `BRIEF_BEATS`/`BRIEF_SECS` and `tb_brief_secs()` together.
 - **Trapped Below with 3 players:** everyone is in the one trio, so each repair is about someone in it (a partner of the lead). Those repairs test honesty more than friendship.
 - **Trapped Below: a player who leaves for good stalls the game.** The hatch, the crew file and the orders wait for everyone, with no timeout or way to drop a player. A reload or a phone that slept is fine (they come back to the same screen); a dead phone isn't. Needs a host "carry on without them" that removes the player cleanly.

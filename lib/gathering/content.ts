@@ -131,16 +131,18 @@ export const CHAPTERS = [
 ];
 export const chapterOf = (round: number) => CHAPTERS[Math.min(Math.max(round, 1), CHAPTERS.length) - 1];
 
-// Every narrated line, word for word. Each has a recording at /narration/<id>.mp3;
-// if one is missing, the browser's own voice reads it. Lines never include player names.
+// Every narrated line, word for word: exactly what the recording at /narration/<id>.mp3 says and
+// what the TV shows as its caption (Line in app/_ui/bits.tsx shows this text, nothing else).
+// Headings on screen (the story's title, a chapter's hour and name) are not read out.
+// A line without a recording is read by the browser's own voice. Lines never include player names.
 export const NARRATION: Record<string, string> = {
   // Stepping into the manor: the guest book (app/host/guestbook.tsx), then the intro (lib/gathering/onboarding.ts).
   "book-1": "Before dinner, Lord Fenwick asks each guest to sign his visitors' book.",
   "book-2": "Everyone is here. The doors are locked, and the night begins.",
   ...Object.fromEntries(INTRO.map((b) => [b.id, b.text])),
-  prologue: `${TITLE}. ${PROLOGUE}`,
-  ...Object.fromEntries(CHAPTERS.map((c, i) => [`round-${i + 1}`, `${c.time}. ${c.title}. ${c.text}`])),
-  quiet: "No murderer's notes tonight. The house is quiet. Nobody points a finger yet.",
+  prologue: PROLOGUE,
+  ...Object.fromEntries(CHAPTERS.map((c, i) => [`round-${i + 1}`, c.text])),
+  quiet: "The house is quiet. Nobody points a finger yet.",
   gather: "Everyone gathers in the Grand Hall.",
   scream: "A scream echoes through the house. Someone won't be joining you for dessert.",
   "no-clues": "No murderer's notes yet. Who's been acting strangely?",

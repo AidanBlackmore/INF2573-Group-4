@@ -314,10 +314,7 @@ export function GuestBook({ view, onSkip }: { view: View; onSkip: () => void }) 
         </div>
       </div>
       <div className="gb-foot">
-        <Line
-          id={shut ? "book-2" : "book-1"}
-          text={shut ? "Everyone is here. The doors are locked, and the night begins." : "Before dinner, Lord Fenwick asks each guest to sign his visitors' book."}
-        />
+        <Line id={shut ? "book-2" : "book-1"} />
         <button className="btn quiet" onClick={onSkip}>
           Skip
         </button>

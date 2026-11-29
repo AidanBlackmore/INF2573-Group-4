@@ -4,7 +4,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { fmt } from "@/lib/gathering/content";
 import type { Player, View } from "@/lib/gathering/game";
 import { sound } from "@/lib/gathering/sound";
-import { WORD_TIMES } from "@/lib/gathering/captions";
+import { lineWords } from "@/lib/gathering/lines";
 
 // Each player's colour is the one they picked in the lobby (join order until they pick).
 export function colorOf(view: View, id: string | null | undefined) {
@@ -60,52 +60,54 @@ export function Ring({ left, total, big = false }: { left: number; total: number
   );
 }
 
-// A narrated line on the TV. The narrator reads every [data-line] on screen.
-export function Line({ id, text }: { id: string; text: string }) {
+// The step a screen that moves on by itself is on (the Marlowe intro, the Trapped Below briefing):
+// its clock's step, except it waits on a line the narrator is still reading, so a line is never cut
+// off because it started a little late. `clockStep` may be ids.length (finished).
+export function useNarratedStep(ids: string[], clockStep: number): number {
+  const [step, setStep] = useState(clockStep);
+  const [, heard] = useState(0);
+  useEffect(() => sound().onNarration(() => heard((n) => n + 1)), []);
+  let next = step;
+  if (clockStep < step) next = clockStep;
+  else while (next < clockStep && sound().mayMoveOn(ids[next])) next++;
+  if (next !== step) setStep(next);
+  return next;
+}
+
+// A narrated line on the TV. The narrator reads every [data-line] on screen. It shows the line's own
+// text (lib/gathering/lines.ts), which is exactly what the recording says.
+export function Line({ id }: { id: string }) {
   return (
     <p className="narration" data-line={id}>
-      <Caption id={id} text={text} />
+      <Caption id={id} />
     </p>
   );
 }
 
-// Captions that follow the narrator, word by word (like TikTok captions): the word being spoken
-// is lit up, the words already said stay bright, the ones still to come are dimmer. When the
-// narrator isn't saying this line (narrator off, finished, or not started), every word is plain.
-export function Caption({ id, text }: { id: string; text: string }) {
-  const words = text.split(/\s+/).filter(Boolean);
-  const [at, setAt] = useState(-1);
+// Captions that follow the narrator (like TikTok captions): the word being spoken is lit up, the
+// words already said stay bright, the ones still to come are dimmer. Where only the sentence being
+// read is known (the browser's voice without word events), that whole sentence is bright instead of
+// guessing a word. When the narrator isn't on this line, every word is plain.
+type Spot = { from: number; to: number; word: boolean } | null;
+export function Caption({ id }: { id: string }) {
+  const words = lineWords(id);
+  const [spot, setSpot] = useState<Spot>(null);
   useEffect(() => {
     let raf = 0;
-    // Where each word ends, as a share of the line.
-    const ends: number[] = [];
-    let n = 0;
-    for (const w of words) {
-      n += w.length + 1;
-      ends.push(n / Math.max(1, text.length));
-    }
-    // When the recording's word timings are known, follow them; otherwise share the line out by length.
-    const times = WORD_TIMES[id]?.length === words.length ? WORD_TIMES[id] : null;
     const tick = () => {
-      const t = times ? sound().elapsed(id) : null;
-      const p = sound().progress(id);
-      const i =
-        t !== null && times
-          ? Math.max(0, times.findLastIndex((x) => x <= t))
-          : p === null
-            ? -1
-            : Math.min(words.length - 1, Math.max(0, ends.findIndex((e) => e > p)));
-      setAt((old) => (old === i ? old : i));
+      const s = sound().spoken(id);
+      const next: Spot = !s ? null : "word" in s ? { from: s.word, to: s.word, word: true } : { from: s.from, to: s.to, word: false };
+      setSpot((old) => (old?.from === next?.from && old?.to === next?.to && old?.word === next?.word ? old : next));
       raf = requestAnimationFrame(tick);
     };
     tick();
     return () => cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, text]);
+  }, [id]);
+  const cls = (i: number) => (!spot ? "w" : i < spot.from ? "w past" : i > spot.to ? "w next" : spot.word ? "w now" : "w past");
   return (
-    <span className={`cap${at >= 0 ? " live" : ""}`}>
+    <span className={`cap${spot ? " live" : ""}`}>
       {words.map((w, i) => (
-        <span key={i} className={at < 0 ? "w" : i < at ? "w past" : i === at ? "w now" : "w next"}>
+        <span key={i} className={cls(i)}>
           {w}{" "}
         </span>
       ))}

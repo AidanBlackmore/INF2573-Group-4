@@ -1,9 +1,26 @@
-// When each word of a recorded line starts, in seconds into its recording, so the TV's captions
-// follow the narrator exactly. One number per word of the line's text (split on spaces).
-// Made by force-aligning each recording in public/narration/ with its text (pocketsphinx);
-// re-make a line's entry when its recording or its wording changes. Lines without an entry
-// are captioned by how far through the recording the narrator is.
+// When each word of every recorded line starts, in seconds into its recording, so the TV's captions
+// light up the word actually being spoken. One number per word of the line's text (split on spaces;
+// the text is in lib/gathering/lines.ts). Made by scripts/narration-times.py, which force-aligns each
+// recording in public/narration/ with its text. When a recording or its words change, run it again;
+// tests/narration.test.ts fails if an entry doesn't match its line.
 export const WORD_TIMES: Record<string, number[]> = {
+  "prologue": [0.12, 0.18, 0.75, 1.0, 1.43, 1.57, 1.67, 2.1, 2.56, 2.71, 3.04, 3.54, 4.06, 5.08, 5.15, 5.49, 5.74, 6.36, 6.45, 6.58, 6.69, 6.96, 7.18, 7.87, 7.96, 8.21, 8.99, 9.1, 9.17, 10.59, 10.68, 10.99, 11.48, 12.02, 12.26, 12.59, 13.3, 13.7, 13.97, 14.03, 15.12, 15.36, 15.46, 15.67, 16.07, 16.52, 16.61, 16.91, 17.36],
+  "round-1": [0.13, 0.22, 0.64, 0.86, 1.87, 2.12, 2.56, 3.04, 3.3, 3.48, 3.6, 3.82, 3.96, 4.39, 4.67, 4.73, 5.67, 6.11],
+  "round-2": [0.1, 0.59, 0.93, 1.04, 1.54, 1.71, 2.76, 2.99, 3.67, 3.99, 4.1, 4.21, 5.2, 5.48, 6.07, 6.43, 6.88],
+  "round-3": [0.12, 0.2, 0.79, 1.12, 1.36, 1.41, 1.79, 2.39, 2.78, 3.79, 3.86, 4.57, 4.72, 4.91, 5.33, 5.76, 5.85, 6.28],
+  "round-4": [0.12, 0.21, 0.6, 1.13, 2.17, 2.27, 2.75, 2.91, 3.22, 4.23, 4.35, 4.94, 5.54, 5.81],
+  "round-5": [0.12, 0.2, 0.66, 0.81, 1.61, 1.74, 2.2, 2.37, 3.41, 3.7, 4.01, 4.12, 4.46, 4.66, 4.86],
+  "round-6": [0.11, 0.25, 0.35, 0.61, 1.47, 1.55, 2.12, 2.59, 3.54, 4.07, 4.2, 4.36, 4.84],
+  "quiet": [0.12, 0.19, 0.75, 0.88, 1.9, 2.34, 2.69, 2.73, 3.22],
+  "gather": [0.1, 0.58, 1.09, 1.19, 1.27, 1.68],
+  "scream": [0.1, 0.15, 0.83, 1.43, 1.62, 1.71, 2.6, 3.2, 3.41, 3.59, 4.02, 4.19, 4.34],
+  "no-clues": [0.1, 0.35, 0.87, 1.2, 2.05, 2.29, 2.46, 2.82],
+  "meeting": [0.1, 0.62, 0.75, 0.96, 1.46, 1.66, 2.82, 2.99, 3.38, 3.49, 3.85, 3.95, 4.01, 4.37],
+  "verdict-murderer": [0.12, 0.22, 0.53, 0.67, 1.23, 1.33, 1.41, 1.73, 2.65, 2.69, 3.16, 4.0, 4.27, 5.51, 5.58, 6.21, 6.82],
+  "verdict-innocent": [0.0, 0.23, 0.54, 0.69, 1.26, 1.36, 1.43, 1.76, 2.73, 2.89, 3.14, 3.9, 3.97, 4.58, 5.18, 5.59],
+  "verdict-none": [0.09, 0.6, 1.65, 2.2, 2.63, 2.99, 3.19, 3.3],
+  "end-detectives": [0.13, 1.12, 1.19, 1.65, 1.97, 2.04, 2.5, 2.69, 2.78, 3.68, 3.92, 4.4, 4.89, 5.07, 5.21],
+  "end-murderer": [0.0, 1.04, 1.12, 1.48, 2.31, 2.43, 2.49, 3.02, 3.48, 3.8, 3.95, 4.25, 4.8, 5.29],
   "tb-brief-open": [0.0, 0.25, 0.37, 0.51, 1.33, 1.66, 2.55, 2.67, 2.98, 3.1, 3.2, 3.58, 3.69, 3.78, 4.56, 4.65, 4.76, 4.86, 5.18, 5.31, 5.81, 6.08, 6.56, 6.69, 6.87, 7.2, 7.49, 7.59, 7.83, 8.06],
   "tb-brief-air": [0.0, 0.17, 0.47, 0.66, 1.02, 1.15, 1.77, 2.08, 2.63, 3.0, 3.73, 3.94, 4.57, 5.0, 5.05],
   "tb-brief-pairs": [0.0, 0.48, 0.87, 1.98, 2.17, 2.94, 3.03, 3.59, 4.06, 4.2, 4.39, 5.42, 5.72, 5.85, 6.06, 6.16, 6.23, 6.8, 7.05, 7.24, 7.32, 7.45, 8.47, 8.68, 8.78, 8.97, 9.16, 9.5, 9.61, 9.7, 10.19, 10.34, 10.69, 10.79],
