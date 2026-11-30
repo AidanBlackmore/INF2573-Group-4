@@ -3,14 +3,15 @@
 // Trapped Below on a phone. At any moment each player has one place to look: when the TV matters,
 // the phone goes dark and points up; when the phone needs them, it chimes and lights up.
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { secondsSince, track } from "@/lib/analytics";
 import { buzz, deep, shake } from "@/lib/gathering/deep";
 import { nameOf, playerOf, type View } from "@/lib/gathering/game";
 import {
-  BOLT_PLACES, CREW_FILE, ROOMS, DEEP_QUESTIONS, LEAK_JOB, PIPE_TARGET, PLACE_BG, PLACE_NAME, SUB, WIRE_COLOURS, WIRE_HEX, bg, drillPairs, fmtAir, type Place,
+  BOLT_PLACES, ROOMS, LEAK_JOB, PIPE_TARGET, PLACE_BG, PLACE_NAME, SUB, WIRE_COLOURS, WIRE_HEX, bg, drillPairs, fmtAir, type Place,
 } from "@/lib/gathering/trapped";
 import { PipeTile, airNow, lowAir, phoneFocus } from "../../host/trapped";
+import { SUB_BANK, RATINGS, label } from "@/lib/gathering/bank";
 
 type Ctx = { view: View; run: (fn: string, args?: Record<string, unknown>) => Promise<boolean>; busy: boolean; error: string | null };
 
@@ -38,7 +39,7 @@ const LOOK: Record<string, string> = {
   tb_orders: "Waiting for the others to read theirs.",
   tb_watch: "Your repair is done.",
   tb_hands: "Done.",
-  tb_talk: "Check the evidence board. Your own answers are below.",
+  tb_talk: "Check the evidence board and talk it over.",
   tb_vote: "Vote in.",
   tb_verdict: "See who's out.",
   tb_end: "How it ended:",
@@ -74,39 +75,49 @@ function Head({ left, right = "Trapped Below" }: { left: string; right?: string 
 
 // The building blocks of every task screen, in reading order: the job (one bold line, then at most a
 // few numbered steps), who holds what, the controls, and small print last.
-function Job({ title, steps, children, secret, label = "Your job" }: { title: ReactNode; steps?: ReactNode[]; children?: ReactNode; secret?: boolean; label?: string }) {
+function Job({ title, steps, children, help, secret, label = "Your job", cur, open: always }: { title?: ReactNode; steps?: ReactNode[]; children?: ReactNode; help?: ReactNode; secret?: boolean; label?: string; cur?: number; open?: boolean }) {
+  const [shown, setShown] = useState(false);
+  const open = always || shown;
+  const more = Boolean((steps && steps.length) || help);
+  // In a staged job the line is the current step.
+  const line = title ?? (cur !== undefined && steps ? steps[cur] : null);
   return (
-    <div className={`tb-job${secret ? " sly" : ""}`}>
-      <span className="lbl">{label}</span>
-      <h3>{title}</h3>
-      {steps && (
-        <ol>
+    <div className={`tb-job compact${secret ? " sly" : ""}`}>
+      <div className="top">
+        <span className="lbl">{!title && cur !== undefined && steps ? `Step ${cur + 1} of ${steps.length}` : label}</span>
+        {more && !always && (
+          <button className="how" aria-expanded={open} onClick={() => setShown(!open)}>
+            {open ? "Hide" : "How?"}
+          </button>
+        )}
+      </div>
+      {line && <h3>{line}</h3>}
+      {title && cur !== undefined && steps && !open && (
+        <p className="tb-now">
+          <b>
+            Step {cur + 1} of {steps.length}:
+          </b>{" "}
+          {steps[cur]}
+        </p>
+      )}
+      {open && steps && (
+        <ol className={cur !== undefined ? "staged" : ""}>
           {steps.map((x, i) => (
-            <li key={i}>
+            <li key={i} className={cur === undefined ? "" : i < cur ? "done" : i === cur ? "cur" : ""}>
               <span>{x}</span>
             </li>
           ))}
         </ol>
       )}
+      {open && help && <p className="tb-fine">{help}</p>}
       {children}
     </div>
   );
 }
 
-// Who holds which half of a repair.
-function Roles({ you, other, theirs }: { you: string; other: string; theirs: string }) {
-  return (
-    <div className="tb-roles">
-      <span>
-        <small>You</small>
-        {you}
-      </span>
-      <span>
-        <small>{other}</small>
-        {theirs}
-      </span>
-    </div>
-  );
+// A short note above the job: what you're allowed to do, said first so nobody hesitates.
+function Ask({ children }: { children: ReactNode }) {
+  return <p className="tb-ask">{children}</p>;
 }
 
 function Fine({ children }: { children: ReactNode }) {
@@ -254,7 +265,7 @@ function PhoneBody({ ctx, now, focus }: { ctx: Ctx; now: () => number; focus: bo
     return (
       <>
         <Head left="Dim the lights" />
-        <Job title="Dim the room, then dive." steps={["Big lights off.", "Phone brightness down.", "Tap Dive."]} />
+        <Job title="Dim the room, then dive." help="Big lights off, phone brightness down." />
         <div className="spacer" />
         <button className="p-btn" disabled={busy} onClick={() => void run("tb_dive")}>
           Lights are down. Dive.
@@ -265,28 +276,10 @@ function PhoneBody({ ctx, now, focus }: { ctx: Ctx; now: () => number; focus: bo
 
   if (phase === "tb_crew") return me.answered ? <LookUp text={LOOK.tb_crew} /> : <CrewFile ctx={ctx} />;
   if (phase === "tb_orders") return <Orders ctx={ctx} />;
-  if (phase === "tb_watch") return <Watch ctx={ctx} focus={focus} />;
+  if (phase === "tb_watch") return <Watch ctx={ctx} focus={focus} now={now} />;
   if (phase === "tb_hands") return <Hands ctx={ctx} now={now} />;
   if (phase === "tb_vote" && !me.dead && !(tb.voted ?? []).includes(me.id)) return <Vote ctx={ctx} />;
-  if (phase === "tb_talk") {
-    const f = tb.mine?.crew;
-    return (
-      <LookUp text={LOOK.tb_talk}>
-        {f && (
-          <div className="tb-card small">
-            <span className="lbl">Your answers</span>
-            <p>
-              Colour <b>{f.colour}</b> · spice <b>{f.num}</b>/9
-              <br />
-              Would bring: <b>{f.bring}</b>
-              <br />
-              {f.q} <b>{f.a}</b>
-            </p>
-          </div>
-        )}
-      </LookUp>
-    );
-  }
+  if (phase === "tb_talk") return <LookUp text={LOOK.tb_talk} />;
   if (phase === "tb_end") {
     const won = tb.outcome === "crew";
     const mine = tb.mine?.role === "saboteur";
@@ -331,13 +324,6 @@ function HatchBolt({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head left="Seal the hatch" />
-      {sealed ? (
-        <Job label="Done" title="Sealed. Nice work." />
-      ) : (
-        <Job title="Hold the button, all at once." steps={["Count down together.", "Everyone holds for 3 seconds."]}>
-          <Fine>Someone let go? Just try again.</Fine>
-        </Job>
-      )}
       <button
         className={`tb-boltbtn${down || held || sealed ? " on" : ""}`}
         style={{ "--pc": `var(--player-${playerOf(view, me)?.color ?? 1})` } as CSSProperties}
@@ -358,9 +344,10 @@ function HatchBolt({ ctx }: { ctx: Ctx }) {
           </span>
         ))}
       </div>
+      <Fine>{sealed ? "Sealed. Nice work." : "Hold with everyone for 3 seconds. Someone let go? Try again."}</Fine>
       {!sealed && partners.length > 0 && (
         <Fine>
-          Your repair {partners.length > 1 ? "partners" : "partner"} later: <b>{partners.join(" & ")}</b>
+          Repair {partners.length > 1 ? "partners" : "partner"} later: <b>{partners.join(" & ")}</b>
         </Fine>
       )}
     </>
@@ -371,84 +358,53 @@ function HatchBolt({ ctx }: { ctx: Ctx }) {
 
 function CrewFile({ ctx }: { ctx: Ctx }) {
   const { view, run, busy, error } = ctx;
+  // This game's questions: four from the bank and a rating (tb_games.file_qs).
+  const [steps, setSteps] = useState(() => view.tb?.file_qs ?? [...SUB_BANK.slice(0, 4), RATINGS[0]]);
   const [step, setStep] = useState(0);
-  const [colour, setColour] = useState<string | null>(null);
-  const [num, setNum] = useState<number | null>(null);
-  const [bring, setBring] = useState("");
-  const [qi, setQi] = useState(() => Math.floor(Math.random() * DEEP_QUESTIONS.length));
-  const [deepA, setDeepA] = useState("");
-  // For analytics: question shuffles and time on the file (never the answers).
-  const shuffles = useRef(0);
+  const [spins, setSpins] = useState(0);
+  const [answers, setAnswers] = useState<string[]>(steps.map(() => ""));
   const [started] = useState(() => Date.now());
-  const steps = [
-    {
-      q: CREW_FILE[0].q,
-      note: CREW_FILE[0].note,
-      body: (
-        <div className="tb-swatches">
-          {WIRE_COLOURS.map((c) => (
-            <button key={c} aria-label={c} className={`${c}${colour === c ? " on" : ""}`} style={{ "--wc": WIRE_HEX[c] } as CSSProperties} onClick={() => setColour(c)}>
-              <span>{c}</span>
-            </button>
-          ))}
-        </div>
-      ),
-      ok: Boolean(colour),
-    },
-    {
-      q: CREW_FILE[1].q,
-      note: CREW_FILE[1].note,
-      body: (
-        <div className="tb-nums">
-          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => (
-            <button key={k} className={num === k ? "on" : ""} onClick={() => setNum(k)}>
+  const rating = step === steps.length - 1;
+  const ok = answers[step].trim().length > 0;
+  const set = (v: string) => setAnswers(answers.map((x, i) => (i === step ? v : x)));
+  // Don't want to answer? Swap this question for another one (a rating stays a rating).
+  const shuffle = () => {
+    const pool = (rating ? RATINGS : SUB_BANK).filter((q) => !steps.includes(q));
+    const next = pool[(spins * 5 + step * 3) % pool.length];
+    setSpins(spins + 1);
+    setSteps(steps.map((q, i) => (i === step ? next : q)));
+    set("");
+  };
+  return (
+    <>
+      <Head left={`Crew file ${step + 1} of ${steps.length}`} />
+      <Job label={rating ? "About you · 1 to 10" : "About you"} title={steps[step]} help="The whole crew answers the same questions. In repairs, your crewmates will need to pick your answers out of everyone's." />
+      {rating ? (
+        <div className="tb-nums ten">
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((k) => (
+            <button key={k} className={answers[step] === String(k) ? "on" : ""} onClick={() => set(String(k))}>
               {k}
             </button>
           ))}
         </div>
-      ),
-      ok: num !== null,
-    },
-    {
-      q: CREW_FILE[2].q,
-      note: CREW_FILE[2].note,
-      body: <textarea className="tb-text" rows={2} maxLength={80} value={bring} onChange={(e) => setBring(e.target.value)} placeholder="One thing" />,
-      ok: bring.trim().length > 0,
-    },
-    {
-      q: DEEP_QUESTIONS[qi],
-      note: CREW_FILE[3].note,
-      body: (
-        <>
-          <textarea className="tb-text" rows={3} maxLength={120} value={deepA} onChange={(e) => setDeepA(e.target.value)} placeholder="Your answer" />
-          <button className="p-btn2" onClick={() => { shuffles.current++; setQi((qi + 1) % DEEP_QUESTIONS.length); }}>
-            Shuffle question
-          </button>
-        </>
-      ),
-      ok: deepA.trim().length > 0,
-    },
-  ];
-  const s = steps[step];
-  return (
-    <>
-      <Head left={`Crew file ${step + 1} of 4`} />
-      <Job label="About you" title={s.q}>
-        {s.note && <Fine>{s.note}</Fine>}
-      </Job>
-      {s.body}
+      ) : (
+        <textarea className="tb-text" rows={3} maxLength={60} value={answers[step]} onChange={(e) => set(e.target.value)} placeholder="Your answer, in a few words" />
+      )}
+      <button className="p-btn2 tb-shuffle" onClick={shuffle}>
+        Shuffle question
+      </button>
       <div className="spacer" />
-      {step < 3 ? (
-        <button className="p-btn" disabled={!s.ok} onClick={() => setStep(step + 1)}>
+      {!rating ? (
+        <button className="p-btn" disabled={!ok} onClick={() => setStep(step + 1)}>
           Next
         </button>
       ) : (
         <button
           className="p-btn"
-          disabled={!s.ok || busy}
+          disabled={!ok || busy}
           onClick={() =>
-            void run("tb_crew_file", { p_colour: colour, p_num: num, p_bring: bring.trim(), p_deep_q: DEEP_QUESTIONS[qi], p_deep_a: deepA.trim() }).then((ok) => {
-              if (ok) track("trapped_crew_file_submitted", { room_id: view.room.id, story: "station", shuffles: shuffles.current, seconds: secondsSince(started) });
+            void run("tb_crew_file", { p_qs: steps, p_answers: answers.map((x) => x.trim()) }).then((done) => {
+              if (done) track("trapped_crew_file_submitted", { room_id: view.room.id, story: "station", shuffles: spins, seconds: secondsSince(started) });
             })
           }
         >
@@ -460,7 +416,7 @@ function CrewFile({ ctx }: { ctx: Ctx }) {
           Back
         </button>
       )}
-      <Fine>{step === 0 ? "Be honest: your crewmates will need these in repairs." : step === 3 ? "Final once filed." : ""}</Fine>
+      <Fine>{rating ? "1 = not at all, 10 = completely. Final once filed." : "Keep it short: a few words. Rather not answer? Shuffle it."}</Fine>
       {error && <div className="err">{error}</div>}
     </>
   );
@@ -478,7 +434,7 @@ function Orders({ ctx }: { ctx: Ctx }) {
     return (
       <>
         <Head left="Sealed orders" />
-        <Job title="Tap the porthole to read your orders." />
+        <Job label="Secret orders" title="Tap the porthole. Keep your screen hidden." />
         <button
           className={`tb-porthole${opening ? " opening" : ""}`}
           disabled={busy || opening}
@@ -489,7 +445,6 @@ function Orders({ ctx }: { ctx: Ctx }) {
         >
           Unscrew
         </button>
-        <Fine>Secret. Keep your screen hidden.</Fine>
       </>
     );
   }
@@ -497,7 +452,7 @@ function Orders({ ctx }: { ctx: Ctx }) {
     <>
       <Head left="Sealed orders" />
       {role === "saboteur" ? (
-        <Job label="You are the saboteur" title={`Sink the ${SUB}. Don't get caught.`} secret steps={[
+        <Job label="You are the saboteur" title={`Sink the ${SUB}. Don't get caught.`} secret open steps={[
           <><b>Lie</b> when asked about your answers.</>,
           <><b>Slip:</b> fail repairs on purpose.</>,
           <><b>Loosen a bolt:</b> break a room next watch (−0:30).</>,
@@ -505,7 +460,7 @@ function Orders({ ctx }: { ctx: Ctx }) {
           <Fine>Act like crew. Each fix reveals one of your real answers.</Fine>
         </Job>
       ) : (
-        <Job label="You are crew" title={`Keep the ${SUB} afloat.`} steps={view.tb?.saboteur_mode ? ["Fix what breaks.", "Each fix reveals a clue.", "Find the saboteur and vote them out."] : ["Fix what breaks.", "Keep the air up for 4 watches."]} />
+        <Job label="You are crew" title={`Keep the ${SUB} afloat.`} open steps={view.tb?.saboteur_mode ? ["Fix what breaks.", "Each fix reveals a clue.", "Find the saboteur and vote them out."] : ["Fix what breaks.", "Keep the air up for 4 watches."]} />
       )}
       <div className="spacer" />
       <button className="p-btn" disabled={busy} onClick={() => void run("tb_orders", { p_ready: true })}>
@@ -517,7 +472,7 @@ function Orders({ ctx }: { ctx: Ctx }) {
 
 // ---------- the watch: repairs ----------
 
-function Watch({ ctx, focus }: { ctx: Ctx; focus: boolean }) {
+function Watch({ ctx, focus, now }: { ctx: Ctx; focus: boolean; now: () => number }) {
   const { view } = ctx;
   const mine = view.tb?.mine;
   const rep = mine?.repair;
@@ -533,7 +488,19 @@ function Watch({ ctx, focus }: { ctx: Ctx; focus: boolean }) {
   return (
     <>
       <Head left={PLACE_NAME[rep.place] ?? rep.place} right={`Watch ${view.room.round}`} />
-      {rep.kind === "wires" ? rep.is_lead ? <WirePanel ctx={ctx} /> : <WireManual ctx={ctx} /> : rep.is_lead ? <Operator ctx={ctx} /> : <Guide ctx={ctx} />}
+      {rep.kind === "wires" ? (
+        rep.is_lead ? <WirePanel ctx={ctx} /> : <WireManual ctx={ctx} />
+      ) : rep.kind === "sonar" ? (
+        rep.is_lead ? <SonarConsole ctx={ctx} now={now} /> : <SonarHeadset ctx={ctx} now={now} />
+      ) : rep.kind === "torpedo" ? (
+        rep.is_lead ? <TorpedoTubes ctx={ctx} /> : <TorpedoOrder ctx={ctx} />
+      ) : rep.kind === "quarters" ? (
+        rep.is_lead ? <QuartersLocker ctx={ctx} /> : <QuartersList ctx={ctx} />
+      ) : rep.is_lead ? (
+        <Operator ctx={ctx} />
+      ) : (
+        <Guide ctx={ctx} />
+      )}
       {bolt}
     </>
   );
@@ -550,55 +517,93 @@ function Tries({ used, max, msg, cost }: { used: number; max: number; msg: strin
   );
 }
 
-// Wires: the panel holder has the wires and the keypad, but not whose they are.
+// Wires: two banks of wires, each tagged with the crew's answers to one question. Cut the tag that
+// is the target's answer in each, then restart. The manual rules one tag out in each bank.
 function WirePanel({ ctx }: { ctx: Ctx }) {
   const { view, run, busy, error } = ctx;
   const rep = view.tb!.mine!.repair!;
-  const [cut, setCut] = useState<string | null>(null);
-  const [code, setCode] = useState("");
+  const banks = rep.banks ?? [];
+  const [cuts, setCuts] = useState<(string | null)[]>([null, null]);
+  const [step, setStep] = useState(0);
+  const [tries, setTries] = useState(rep.tries);
+  const [snip, setSnip] = useState<string | null>(null);
+  if (tries !== rep.tries) {
+    // A wrong try: start again from the first bank.
+    setTries(rep.tries);
+    setStep(0);
+    setCuts([null, null]);
+  }
   const readers = rep.members.filter((m) => m !== rep.lead).map((m) => nameOf(view, m));
+  const who = rep.target_name ?? "your crewmate";
+  const action = ROOMS[rep.place]?.wires ?? "Restart";
+  const steps = [...banks.map((bk) => <>Cut the wire tagged with {who}&apos;s answer: <b>{label(bk.q).toLowerCase()}</b>.</>), <>{action}.</>];
+  const bank = banks[step];
   return (
     <>
-      <Job
-        title="Cut a wire. Type a code."
-        steps={[
-          <>Ask {readers.join(" & ")}: whose wires?</>,
-          <>Cut that person&apos;s <b>favourite colour</b>.</>,
-          <>Type their <b>spice level</b> (1–9).</>,
-        ]}
-      />
-      <Roles you="Wires + keypad" other={readers.join(" & ")} theirs="Whose wires" />
-      <span className="lbl">Wires · tap to cut</span>
-      <div className="tb-wires">
-        {WIRE_COLOURS.map((c) => (
-          <button key={c} className={`tb-wire ${c}${cut === c ? " cut" : ""}`} style={{ "--wc": WIRE_HEX[c] } as CSSProperties} aria-label={`${c} wire`} aria-pressed={cut === c} onClick={() => setCut(cut === c ? null : c)}>
-            <span>{cut === c ? `${c} · cut` : c}</span>
+      <Ask>
+        Not sure? <b>Ask {who}.</b> They may lie if they&apos;re the saboteur.
+      </Ask>
+      <Job title={`Team up with ${readers.join(" & ")} and figure out ${who}'s answers.`} cur={step} steps={steps} help={`${readers.join(" & ")}'s manual rules one tag out in each bank. Get both right and ${who}'s answers go on the evidence board.`} />
+      {step > 0 && (
+        <div className="tb-picked">
+          {cuts.slice(0, step).map((c, i) => (
+            <span key={i}>
+              Cut: <b>{c}</b>
+            </span>
+          ))}
+        </div>
+      )}
+      {bank && (
+        <>
+          <span className="lbl">{bank.q}</span>
+          <div className="tb-wires tagged">
+            {(bank.tags ?? []).map((t, i) => (
+              <button
+                key={t}
+                className={`tb-wire ${WIRE_COLOURS[i % 6]}${snip === t ? " cut" : ""}`}
+                style={{ "--wc": WIRE_HEX[WIRE_COLOURS[i % 6]] } as CSSProperties}
+                disabled={snip !== null}
+                onClick={() => {
+                  // One tap cuts it and moves on to the next bank.
+                  setSnip(t);
+                  setCuts(cuts.map((c, j) => (j === step ? t : c)));
+                  setTimeout(() => {
+                    setSnip(null);
+                    setStep(step + 1);
+                  }, 450);
+                }}
+              >
+                <span>{snip === t ? `${t} · cut` : t}</span>
+              </button>
+            ))}
+          </div>
+          <span className="tb-tap">Tap a wire to cut it</span>
+          {step > 0 && (
+            <div className="tb-btnrow">
+              <button className="p-btn2" onClick={() => setStep(step - 1)}>
+                Back
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {!bank && (
+        <div className="tb-btnrow">
+          <button className="p-btn2" onClick={() => setStep(step - 1)}>
+            Back
           </button>
-        ))}
-      </div>
-      <span className="lbl">Code · their spice level</span>
-      <div className="tb-lcd">{code || "_"}</div>
-      <div className="tb-keys">
-        {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => (
-          <button key={k} className={code === String(k) ? "on" : ""} aria-pressed={code === String(k)} onClick={() => setCode(String(k))}>
-            {k}
+          <button className="p-btn" disabled={busy} onClick={() => void run("tb_restart", { p_a: cuts[0], p_b: cuts[1] })}>
+            {action}
           </button>
-        ))}
-        {/* Delete: clears the digit, so a wrong one can be taken back. */}
-        <button className="del" aria-label="Delete digit" disabled={!code} onClick={() => setCode("")}>
-          ⌫
-        </button>
-      </div>
-      <button className="p-btn" disabled={busy || !cut || !code} onClick={() => void run("tb_restart", { p_cut: cut, p_code: code })}>
-        {ROOMS[rep.place]?.wires ?? "Restart"}{cut ? ` · ${cut} wire, ${code || "?"}` : ""}
-      </button>
+        </div>
+      )}
       <Tries used={rep.tries} max={3} msg={rep.msg} cost="0:10" />
       {error && <div className="err">{error}</div>}
     </>
   );
 }
 
-// Wires: the manual knows whose wires they are, and has two hints from the crew file.
+// Wires: the manual knows whose wires they are, and rules one tag out in each bank.
 function WireManual({ ctx }: { ctx: Ctx }) {
   const { view } = ctx;
   const rep = view.tb!.mine!.repair!;
@@ -607,26 +612,27 @@ function WireManual({ ctx }: { ctx: Ctx }) {
   const whose = mine ? "your" : `${who}'s`;
   return (
     <>
-      <Job title={`Tell ${rep.lead_name} what to cut and type.`}>
+      {mine ? (
+        <Ask>
+          <b>It&apos;s about you.</b> Give your own answers, or lie if you&apos;re the saboteur.
+        </Ask>
+      ) : (
+        <Ask>
+          Not sure? <b>Ask {who}.</b> They may lie if they&apos;re the saboteur.
+        </Ask>
+      )}
+      <Job title={`Team up with ${rep.lead_name} and figure out ${whose} answers.`} help={`${rep.lead_name} has two banks of wires, each tagged with the crew's answers. Help pick ${whose} in each.`} />
+      <div className="tb-card small">
+        <span className="lbl">Manual · the wires belong to {mine ? "you" : who}</span>
         <dl className="tb-facts">
-          <dt>Wires belong to</dt>
-          <dd>{mine ? "You" : who}</dd>
-          <dt>Cut</dt>
-          <dd>{whose} favourite colour</dd>
-          <dt>Code</dt>
-          <dd>{whose} spice level (1–9)</dd>
-          {rep.hint && (
-            <>
-              <dt>Clue</dt>
-              <dd>
-                Not {rep.hint.not.join(" or ")} · {rep.hint.parity} number
-              </dd>
-            </>
-          )}
+          {(rep.banks ?? []).map((bk, i) => (
+            <Fragment key={bk.key}>
+              <dt>{bk.q}</dt>
+              <dd>Not “{rep.rule_out?.[i]}”</dd>
+            </Fragment>
+          ))}
         </dl>
-      </Job>
-      <Roles you="Whose wires" other={rep.lead_name} theirs="Wires + keypad" />
-      <Fine>{mine ? "It's you: give your own answers." : `Not sure? Ask ${who}. If they're the saboteur, they may lie.`}</Fine>
+      </div>
       <Tries used={rep.tries} max={3} msg={rep.msg} cost="0:10" />
     </>
   );
@@ -637,8 +643,7 @@ function Guide({ ctx }: { ctx: Ctx }) {
   const rep = ctx.view.tb!.mine!.repair!;
   return (
     <>
-      <Job title={`Help ${rep.lead_name} pick ${rep.target_name}'s answer.`} steps={[`Ask ${rep.lead_name} to read the answers out.`, ...(rep.struck ? ["Rule out the one below."] : []), `Agree which sounds like ${rep.target_name}.`]} />
-      <Roles you="The question + a clue" other={rep.lead_name ?? ""} theirs="The answers" />
+      <Job title={`Team up with ${partnersOf(ctx)} and figure out ${rep.target_name}'s real answer.`} steps={[`Ask ${rep.lead_name} to read the answers out.`, ...(rep.struck ? ["Rule out the one below."] : []), `Agree which sounds like ${rep.target_name}.`]} />
       <div className="tb-card small">
         <span className="lbl">The question</span>
         <p className="riddle">{rep.question}</p>
@@ -663,8 +668,7 @@ function Operator({ ctx }: { ctx: Ctx }) {
   const guides = rep.members.filter((m) => m !== rep.lead).map((m) => nameOf(view, m));
   return (
     <>
-      <Job title={`Tap ${rep.target_name}'s real answer.`} steps={[<>Read the answers out to {guides.join(" & ")}.</>, "They can rule one out.", "Only one is right."]} />
-      <Roles you="The answers" other={guides.join(" & ")} theirs="The question + a clue" />
+      <Job title={`Team up with ${guides.join(" & ")} and figure out ${rep.target_name}'s real answer.`} steps={[<>Read the answers out to {guides.join(" & ")}.</>, guides.length > 1 ? "They each rule a different one out." : "They can rule one out.", "Only one is right."]} />
       <div className="tb-card small">
         <span className="lbl">The question</span>
         <p className="riddle">{rep.question}</p>
@@ -702,13 +706,274 @@ function BoltPanel({ ctx }: { ctx: Ctx }) {
   );
 }
 
+// ---------- sonar, torpedo room, crew quarters ----------
+// Each room has its own repair, all about crewmates outside the pair.
+const rx = (ctx: Ctx) => ctx.view.tb!.mine!.repair!;
+const partnersOf = (ctx: Ctx) => {
+  const r = ctx.view.tb!.mine!.repair!;
+  return r.members.filter((m) => m !== ctx.view.me).map((m) => nameOf(ctx.view, m)).join(" & ");
+};
+
+// Sonar room: a contact's signal is a crewmate's 1-10 rating, played as pulses on both phones.
+// Count them, then work out whose rating it is.
+const PULSE_MS = 650;
+function usePulses(rep: ReturnType<typeof rx>, now: () => number) {
+  const [, tick] = useState(0);
+  // Server time, so both phones count the same pulses at the same moment. A phone that only hears
+  // about the signal late (a slow connection) plays it from the start, so nobody misses a pulse.
+  const [seen, setSeen] = useState<{ ping: string; at: number } | null>(null);
+  if (rep.ping_at && seen?.ping !== rep.ping_at) {
+    const sent = new Date(rep.ping_at).getTime();
+    const t = now();
+    setSeen({ ping: rep.ping_at, at: t - sent < 300 ? sent : t });
+  }
+  const at = rep.ping_at && seen?.ping === rep.ping_at ? seen.at : null;
+  const n = rep.pulses ?? 0;
+  const elapsed = at ? now() - at : -1;
+  const count = at === null ? 0 : Math.min(n, Math.floor(elapsed / PULSE_MS) + 1);
+  const playing = at !== null && elapsed < n * PULSE_MS + 300;
+  useEffect(() => {
+    if (!playing) return;
+    const id = setInterval(() => tick((x) => x + 1), 60);
+    return () => clearInterval(id);
+  }, [playing]);
+  const heard = useRef(0);
+  useEffect(() => {
+    heard.current = 0;
+  }, [at]);
+  useEffect(() => {
+    if (at && count > heard.current) {
+      heard.current = count;
+      ping();
+      buzz(30);
+    }
+  }, [count, at]);
+  // The pulse that's lit right now (it fades before the next).
+  const lit = playing && elapsed < n * PULSE_MS && elapsed % PULSE_MS < PULSE_MS * 0.6 ? count : 0;
+  return { playing, started: at !== null, lit };
+}
+function ping() {
+  try {
+    const C = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ac = new C();
+    for (const [delay, vol] of [[0, 0.3], [0.16, 0.08]] as const) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.frequency.setValueAtTime(1400, ac.currentTime + delay);
+      o.frequency.exponentialRampToValueAtTime(900, ac.currentTime + delay + 0.3);
+      g.gain.setValueAtTime(vol, ac.currentTime + delay);
+      g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + delay + 0.4);
+      o.connect(g).connect(ac.destination);
+      o.start(ac.currentTime + delay);
+      o.stop(ac.currentTime + delay + 0.45);
+    }
+    setTimeout(() => void ac.close(), 700);
+  } catch {
+    // No sound: the screen still shows the pulses.
+  }
+}
+function PulseScreen({ ctx, canPlay, now }: { ctx: Ctx; canPlay: boolean; now: () => number }) {
+  const rep = rx(ctx);
+  const p = usePulses(rep, now);
+  return (
+    <div className="tb-signalbox">
+      <span className={`tb-sweep ping${p.lit ? " lit" : ""}`} aria-hidden="true">
+        {p.lit > 0 && <i className="blip" key={p.lit} />}
+      </span>
+      <div className="tb-card tb-signal">
+        <span className="lbl">Contact · a rating, 1 to 10</span>
+        <p>{rep.rating_q}</p>
+        <small>{p.playing ? "Count the pulses…" : p.started ? "Signal over. Replay it if you lost count." : "No signal yet."}</small>
+      </div>
+      {canPlay ? (
+        <button className="p-btn" disabled={p.playing} onClick={() => void ctx.run("tb_ping")}>
+          {p.playing ? "Playing…" : p.started ? "Play it again" : "Play the signal"}
+        </button>
+      ) : (
+        !p.started && <Fine>{partnersOf(ctx)} plays the signal from the headset. You&apos;ll see the pulses here too.</Fine>
+      )}
+    </div>
+  );
+}
+function SonarConsole({ ctx, now }: { ctx: Ctx; now: () => number }) {
+  const { view, run, busy } = ctx;
+  const rep = rx(ctx);
+  return (
+    <>
+      <Job title={`Team up with ${partnersOf(ctx)} and figure out whose rating the pulses show.`} help="Count the pulses: that's one crewmate's answer, 1 to 10, to the question below. Pick whose it is." />
+      <PulseScreen ctx={ctx} canPlay={false} now={now} />
+      <div className="tb-opts">
+        {(rep.opts ?? []).map((id, i) => (
+          <button key={id} className={`p-btn2${rep.wrong.includes(i) ? " struck" : ""}`} disabled={busy || rep.wrong.includes(i)} onClick={() => void run("tb_sonar", { p_pick: i })}>
+            {nameOf(view, id)}
+          </button>
+        ))}
+      </div>
+      <Tries used={rep.wrong.length} max={rep.max_wrong} msg={rep.msg} cost="0:15" />
+    </>
+  );
+}
+function SonarHeadset({ ctx, now }: { ctx: Ctx; now: () => number }) {
+  const rep = rx(ctx);
+  return (
+    <>
+      <Job title={`Team up with ${partnersOf(ctx)} and figure out whose rating the pulses show.`} help={`Play the signal and count the pulses together. ${partnersOf(ctx)} picks whose rating it is.`} />
+      <PulseScreen ctx={ctx} canPlay now={now} />
+      <Tries used={rep.wrong.length} max={rep.max_wrong} msg={rep.msg} cost="0:15" />
+    </>
+  );
+}
+
+// Torpedo room: two or three firing orders (crewmates' answers to one question), a tube named for
+// each of those crewmates. Load each order in the right tube.
+function TorpedoTubes({ ctx }: { ctx: Ctx }) {
+  const { view, run, busy } = ctx;
+  const rep = rx(ctx);
+  const tubes = rep.opts ?? [];
+  const [load, setLoad] = useState<(number | null)[]>(tubes.map(() => null));
+  const [tries, setTries] = useState(rep.tries);
+  if (tries !== rep.tries) {
+    setTries(rep.tries);
+    setLoad(tubes.map(() => null));
+  }
+  const used = new Set(load.filter((x): x is number => x !== null));
+  const next = (t: number) => {
+    // Tap a tube to cycle through the orders that aren't loaded elsewhere.
+    const cur = load[t];
+    const free = tubes.map((_, o) => o).filter((o) => !used.has(o) || o === cur);
+    const i = cur === null ? 0 : free.indexOf(cur) + 1;
+    setLoad(load.map((x, j) => (j === t ? (i < free.length ? free[i] : null) : x)));
+  };
+  return (
+    <>
+      <Job title={`Team up with ${partnersOf(ctx)} and figure out whose answer is on each firing order.`} help={`${partnersOf(ctx)} reads out orders 1 to ${tubes.length}: each is one of these crewmates' answers to “${rep.question}”. Tap a tube to load an order into it, then fire.`} />
+      <div className="tb-tubes">
+        {tubes.map((id, t) => (
+          <button key={id} className={`tube${load[t] !== null ? " loaded" : ""}`} onClick={() => next(t)}>
+            <i className="hatch" aria-hidden="true" />
+            <span>
+              {nameOf(view, id)}
+              <small>{load[t] === null ? "Empty" : `Order ${load[t]! + 1}`}</small>
+            </span>
+          </button>
+        ))}
+      </div>
+      <button className="p-btn" disabled={busy || load.some((x) => x === null)} onClick={() => void run("tb_fire", { p_load: load })}>
+        Fire
+      </button>
+      <Tries used={rep.tries} max={3} msg={rep.msg} cost="0:10" />
+    </>
+  );
+}
+function TorpedoOrder({ ctx }: { ctx: Ctx }) {
+  const rep = rx(ctx);
+  return (
+    <>
+      <Job title={`Team up with ${partnersOf(ctx)} and figure out whose answer is on each firing order.`} help={`Each is one crewmate's answer. Read them out; ${partnersOf(ctx)} loads each into that crewmate's tube.`} />
+      <div className="tb-card tb-orders">
+        <span className="lbl">Firing orders · {rep.question}</span>
+        {(rep.orders ?? []).map((o, i) => (
+          <p key={o}>
+            <b>{i + 1}.</b> “{o}”
+          </p>
+        ))}
+      </div>
+      <Tries used={rep.tries} max={3} msg={rep.msg} cost="0:10" />
+    </>
+  );
+}
+
+// Crew quarters: find a crewmate's answer in their locker. The packing list rules two out.
+function QuartersLocker({ ctx }: { ctx: Ctx }) {
+  const { run, busy } = ctx;
+  const rep = rx(ctx);
+  return (
+    <>
+      <Job title={`Team up with ${partnersOf(ctx)} and figure out ${rep.target_name}'s answer.`} help={`${partnersOf(ctx)}'s packing list rules two out.`} />
+      <div className="tb-card small">
+        <span className="lbl">The question</span>
+        <p className="riddle">{rep.question}</p>
+      </div>
+      <span className="lbl">{rep.target_name}&apos;s locker · pack one</span>
+      <div className="tb-opts">
+        {(rep.items ?? []).map((it, i) => {
+          const wrong = rep.wrong.includes(i);
+          return (
+            <button key={it} className={`p-btn2${wrong ? " struck" : ""}`} disabled={busy || wrong} onClick={() => void run("tb_pack", { p_item: i })}>
+              {wrong ? <s>{it}</s> : it}
+            </button>
+          );
+        })}
+      </div>
+      <Tries used={rep.wrong.length} max={2} msg={rep.msg} cost="0:15" />
+    </>
+  );
+}
+function QuartersList({ ctx }: { ctx: Ctx }) {
+  const rep = rx(ctx);
+  return (
+    <>
+      <Job title={`Team up with ${partnersOf(ctx)} and figure out ${rep.target_name}'s answer.`} help="These aren't it: one is another crewmate's answer, one nobody gave." />
+      <div className="tb-card small">
+        <span className="lbl">The question</span>
+        <p className="riddle">{rep.question}</p>
+      </div>
+      <div className="tb-card small">
+        <span className="lbl">Packing list · not these</span>
+        {(rep.not ?? []).map((n) => (
+          <p key={n}>
+            <s>{n}</s>
+          </p>
+        ))}
+      </div>
+      <Tries used={rep.wrong.length} max={2} msg={rep.msg} cost="0:15" />
+    </>
+  );
+}
+
+// All hands: one of the saboteur's answers comes back scrambled on the TV. Unscramble it together.
+function SabRiddle({ ctx }: { ctx: Ctx }) {
+  const { view, run, busy } = ctx;
+  const h = view.tb!.hands!;
+  const mine = view.tb!.mine ?? { role: null, crew: null };
+  const [word, setWord] = useState("");
+  const left = view.players.length - h.answered.length;
+  return (
+    <>
+      <Head left="All hands · saboteur's file" />
+      <Job title="Team up with the crew and unscramble the saboteur's answer on the TV." help="It's the saboteur's answer to the question on the TV. Stuck? Reveal a letter with the button on the TV. Close spelling counts." />
+      {mine.role === "saboteur" && <Fine>You&apos;re the saboteur: you can steer them wrong.</Fine>}
+      {view.me === view.host_player && h.hints < h.max_hints && (
+        <button className="p-btn2" disabled={busy} onClick={() => void run("tb_hint")}>
+          Host: reveal a letter
+        </button>
+      )}
+      {mine.sab_answer ? (
+        <Fine>
+          You said <b>“{mine.sab_answer}”</b>. Waiting for {left} more.
+        </Fine>
+      ) : (
+        <>
+          <input className="tb-text tb-word" value={word} maxLength={80} onChange={(e) => setWord(e.target.value)} placeholder="The answer" aria-label="The answer" />
+          <button className="p-btn" disabled={busy || word.trim().length < 2} onClick={() => void run("tb_sabword", { p_word: word.trim() })}>
+            Send
+          </button>
+        </>
+      )}
+    </>
+  );
+}
+
 // ---------- all hands ----------
 
 function Hands({ ctx, now }: { ctx: Ctx; now: () => number }) {
   const h = ctx.view.tb!.hands!;
   if (h.done) {
     const text =
-      h.kind === "riddle"
+      h.kind === "sabriddle"
+        ? h.ok
+          ? `It was “${h.word}”: the saboteur's answer. It's on the evidence board.`
+          : "Not enough of you got it. No clue this time."
+        : h.kind === "riddle"
         ? h.ok
           ? `It was ${nameOf(ctx.view, h.subject)}: cleared, not the saboteur.`
           : "No majority. Nobody is cleared."
@@ -718,6 +983,7 @@ function Hands({ ctx, now }: { ctx: Ctx; now: () => number }) {
     return <LookUp text={text} />;
   }
   if (h.kind === "riddle") return <Riddle ctx={ctx} />;
+  if (h.kind === "sabriddle") return <SabRiddle ctx={ctx} />;
   if (h.kind === "pipes") return <Pipes ctx={ctx} />;
   return <Leak ctx={ctx} now={now} />;
 }
@@ -728,27 +994,17 @@ function Riddle({ ctx }: { ctx: Ctx }) {
   const h = view.tb!.hands!;
   const mine = view.tb!.mine?.guess ?? null;
   const isMe = Boolean(view.tb!.mine?.riddle_me);
-  // The file's owner doesn't guess, so everyone else has to.
-  const left = view.players.length - 1 - h.guessed.length;
+  // Everyone guesses, the file's owner too (so nobody can spot them as the one who didn't).
+  const left = view.players.length - h.guessed.length;
   return (
     <>
       <Head left="All hands · identity check" />
       {isMe ? (
-        <Job title="This is your file. Keep a straight face." steps={["Don't give it away.", "You don't guess this time."]} />
+        <Job title="It's your file. Keep a straight face, and vote too." help="Don't give it away: vote like everyone else, for anyone you like." />
       ) : (
-        <Job title="Whose file is this?" steps={["Read it below.", "Don't ask: guess from what you know.", "Tap a name."]}>
-          <Fine>Whoever wrote it is not the saboteur. If most of you are right, they&apos;re cleared.</Fine>
-        </Job>
+        <Job title="Whose file is on the TV?" help="Don't ask: guess from what you know. Whoever wrote it isn't the saboteur; if most of you are right, they're cleared." />
       )}
-      <div className="tb-card small">
-        <span className="lbl">Crew file · name hidden</span>
-        {(h.riddle ?? []).map((l, i) => (
-          <p key={i} className="riddle">
-            {l}
-          </p>
-        ))}
-      </div>
-      {!isMe && (
+      {(
         <>
           <div className="tb-opts">
             {view.players.map((p) => (
@@ -779,8 +1035,8 @@ function Pipes({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head left="All hands · ballast" />
-      <Job title="Connect the pipes on the TV." steps={[<>Tell <b>{who(see, 1)}</b> how row {see + 1} should look.</>, <>Turn row {turn + 1} as <b>{who(turn, 0)}</b> says.</>]} />
-      <span className="lbl">Your map · how row {see + 1} should look</span>
+      <Job title={<>Tell {who(see, 1)} how row {see + 1} looks. Turn row {turn + 1} as {who(turn, 0)} says.</>} help="Join the pipes on the TV from Sea in to Tank. Only the orange pipes matter." />
+      <span className="lbl">Your map · row {see + 1}</span>
       <div className="tb-ptiles">
         {[0, 1, 2].map((c) => (
           <div key={c} className="ptile">
@@ -788,8 +1044,7 @@ function Pipes({ ctx }: { ctx: Ctx }) {
           </div>
         ))}
       </div>
-      <Fine>Only the orange pipes matter.</Fine>
-      <span className="lbl">Your valves · tap to turn row {turn + 1}</span>
+      <span className="lbl">Your valves · row {turn + 1}</span>
       <div className="tb-ptiles">
         {[0, 1, 2].map((c) => {
           const i = turn * 3 + c;
@@ -800,7 +1055,6 @@ function Pipes({ ctx }: { ctx: Ctx }) {
           );
         })}
       </div>
-      <Fine>Done when water flows from Sea in to Tank.</Fine>
     </>
   );
 }
@@ -945,31 +1199,55 @@ function Leak({ ctx, now }: { ctx: Ctx; now: () => number }) {
   return (
     <>
       <Head left="Hull breach" right={`Water ${Math.round(water)}%`} />
-      <Job title={info.title}>
-        <Fine>Everyone has a different job. Get the water to 0% before 100%.</Fine>
-      </Job>
-      {job !== "hatch" && sensor === "off" && (
+      <Job title={info.title} />
+      {job === "level" && sensor === "off" && (
         <button className="p-btn2" onClick={() => void askSensor()}>
-          {job === "blow" ? "Use the microphone" : job === "pump" ? "Use shaking" : "Use tilting"}
+          Use tilting
         </button>
       )}
       {sensor === "denied" && <Fine>No sensor here. Use the screen instead.</Fine>}
       {job === "pump" && (
-        <button className="tb-pump" onPointerDown={() => (work.current += 1)}>
+        <button
+          className="tb-pump"
+          onPointerDown={(e) => {
+            work.current += 1;
+            // Restart the press on every tap, however fast.
+            const el = e.currentTarget;
+            el.classList.remove("stroke");
+            void el.offsetWidth;
+            el.classList.add("stroke");
+          }}
+        >
           Pump
         </button>
       )}
-      {(job === "blow" || job === "hatch") && (
+      {job === "hatch" && (
         <button
-          className={`tb-press${hold || blowing ? " on" : ""}`}
+          className={`tb-hatchhold${hold ? " on" : ""}`}
+          aria-label="Hold the hatch shut"
           onPointerDown={(e) => {
             e.preventDefault();
             setHold(true);
-            if (job === "hatch") holding.current = true;
+            holding.current = true;
           }}
           onContextMenu={(e) => e.preventDefault()}
         >
-          {job === "hatch" ? (hold ? "Holding…" : "Press and hold") : hold || blowing ? "Clearing…" : "Hold to blow"}
+          <i className="wheel" />
+          <span>{hold ? "Holding…" : "Press and hold"}</span>
+        </button>
+      )}
+      {job === "blow" && (
+        <button
+          className={`tb-hatchhold${hold || blowing ? " on" : ""}`}
+          aria-label="Hold to clear the intake"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            setHold(true);
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <i className="wheel" />
+          <span>{hold ? "Clearing…" : "Press and hold"}</span>
         </button>
       )}
       {job === "level" && (
@@ -981,7 +1259,7 @@ function Leak({ ctx, now }: { ctx: Ctx; now: () => number }) {
           {sensor !== "on" && <input type="range" min={0} max={100} value={bubble} onChange={(e) => setBubble(+e.target.value)} aria-label="Level" />}
         </>
       )}
-      <Fine>{sensor === "on" ? info.how : info.fallback}</Fine>
+      {job === "level" && <Fine>{sensor === "on" ? info.how : info.fallback}</Fine>}
       <AirLine view={view} now={now} />
     </>
   );
@@ -1000,7 +1278,7 @@ function Vote({ ctx }: { ctx: Ctx }) {
   return (
     <>
       <Head left="Vote" />
-      <Job title="Who is the saboteur?" steps={["Most votes is out.", "A tie: nobody is out.", "Wrong person: −1:00 of air."]} />
+      <h3 className="tb-h3">Who is the saboteur?</h3>
       <div className="tb-opts">
         {others.map((p) => (
           <button key={p.id} className={`p-btn2${pick === p.id ? " on" : ""}`} onClick={() => setPick(p.id)}>

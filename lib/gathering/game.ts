@@ -67,43 +67,57 @@ export type MyLock = {
 };
 
 // Trapped Below's slice of the view (see tb_view() in the database).
+export type TbKind = "wires" | "guide" | "sonar" | "torpedo" | "quarters";
 export type TbRepair = {
-  idx: number; kind: "wires" | "guide"; members: string[]; lead: string; place: string; solved: boolean; result: "ok" | "fail" | null;
+  idx: number; kind: TbKind; members: string[]; lead: string; place: string; solved: boolean; result: "ok" | "fail" | null;
   tries: number; solved_at: string | null;
   // Who it was about, once it's done.
   target: string | null;
 };
-// A crew file field: favourite colour, spice level (num), what they'd bring, the last answer.
-export type TbField = "colour" | "num" | "bring" | "deep";
+// A crew file answer on the evidence board: slots q1 to q4 (questions from the bank) and the 1-10 rating.
+export type TbField = "q1" | "q2" | "q3" | "q4" | "rating";
 export type TbView = {
   stage: "talk" | "hatch" | "sealed"; brief_secs: number; skip: string[]; holds: string[];
   seal_at: string | null; sealed_at: string | null; slips: number; slip_at: string | null; dive_at: string | null;
+  // The crew file's questions this game: four from the bank and a rating (players can shuffle theirs).
+  file_qs: string[] | null;
   air: number; air_running: boolean; air_at: string | null; depth: number; saboteur_mode: boolean;
-  bolt_report: string | null; fixes: number; logs: { watch: number; text: string; field: TbField; value: string }[]; due_at: string | null;
+  bolt_report: string | null; fixes: number; logs: { watch: number; text: string; field: TbField; q: string; value: string }[]; due_at: string | null;
   // The evidence board: answers checked against the crew file, and who an identity check cleared.
-  facts: { player: string; field: TbField; value: string; source: "wires" | "guide" | "riddle"; watch: number }[]; cleared: string[];
+  facts: { player: string; field: TbField; q: string; value: string; source: "wires" | "guide" | "riddle"; watch: number }[]; cleared: string[];
   crew_done: string[]; voted: string[] | null; result: (VoteResult & { was_saboteur?: boolean }) | null;
   repairs: TbRepair[];
   hands?: {
-    kind: "riddle" | "pipes" | "leak"; done: boolean; ok: boolean | null; tries: number;
-    riddle: string[] | null; guessed: string[]; subject: string | null; guesses: Record<string, string> | null;
+    kind: "riddle" | "sabriddle" | "pipes" | "leak"; done: boolean; ok: boolean | null; tries: number;
+    riddle: { q: string; a: string }[] | null; guessed: string[]; subject: string | null; guesses: Record<string, string> | null;
+    // The saboteur's riddle.
+    question: string | null; scrambled: string | null; pattern: string | null; hints: number; max_hints: number;
+    word: string | null; answered: string[]; answers: Record<string, string> | null;
     rot: number[]; water: number; leak_at: string; floods: number; hatch_held: boolean; rate: number;
     roles: Record<string, { leak: string; rows: [number, number] }>;
   };
   outcome?: "crew" | "saboteur"; reason?: string; saboteur?: string | null;
-  files?: { player: string; colour: string; num: number; bring: string; q: string; a: string }[];
+  files?: { player: string; qs: string[]; ans: string[] }[];
   mine?: {
     role: "crew" | "saboteur" | null;
-    crew: { colour: string; num: number; bring: string; q: string; a: string } | null;
+    crew: { qs: string[]; ans: string[] } | null;
     bolt?: string | null; can_bolt?: boolean;
     repair?: {
-      kind: "wires" | "guide"; place: string; members: string[]; lead: string; lead_name: string; solved: boolean; result: "ok" | "fail" | null;
+      kind: TbKind; place: string; members: string[]; lead: string; lead_name: string; solved: boolean; result: "ok" | "fail" | null;
       tries: number; msg: string; is_lead: boolean; target_name: string | null;
-      hint: { not: string[]; parity: "odd" | "even" } | null;
-      question: string | null; options: string[] | null; wrong: number[]; max_wrong: number;
-      struck: { a: string; owner: string } | null;
+      question: string | null; wrong: number[]; max_wrong: number;
+      // Engine room: two banks of tagged wires (tags on the panel only) and the manual's rule-outs.
+      banks?: { key: string; q: string; tags: string[] | null }[]; rule_out?: string[] | null;
+      // Oxygen bay.
+      options?: string[] | null; struck?: { a: string; owner: string | null } | null;
+      // Crew quarters: the locker, and the packing list's "not these".
+      items?: string[] | null; not?: string[] | null;
+      // Sonar: whose rating it might be (console), the rating question, the pulses and when they last played.
+      opts?: string[] | null; rating_q?: string; pulses?: number; ping_at?: string | null;
+      // Torpedo room: the firing orders (the reader's phone) and how many.
+      orders?: string[] | null; n_orders?: number;
     };
-    guess?: string | null; riddle_me?: boolean; see?: number; turn?: number; leak?: string;
+    guess?: string | null; riddle_me?: boolean; sab_answer?: string | null; see?: number; turn?: number; leak?: string;
   };
 };
 
@@ -133,6 +147,10 @@ export type View = {
   lost_forgery?: string | null;
   lock?: MyLock;
   tb?: TbView | null;
+  // Marlowe Manor's guest book (in the lobby): signatures as strokes, in the order they came in, and
+  // when the TV closed the book. And who has tapped Skip on the intro.
+  book?: { done_at: string | null; order: string[]; signed: Record<string, number[][][]> } | null;
+  mskip?: string[];
   secret?: {
     questions: string[];
     forged: { a: string; found: boolean } | null;

@@ -2,10 +2,9 @@
 
 // Marlowe Manor's guest book on the TV (the first part of the manor's onboarding; see
 // lib/gathering/onboarding.ts). The book opens with its pages fluttering past; a quill writes each
-// guest's name in, one hand per guest (handwriting fonts), beside their portrait and an arrival
-// time. Then the pages flutter back, the book shuts, slides to the middle and is sealed with wax.
-// It all runs on a fixed timetable from entering the story (bookMs), so no database is involved and
-// the phones know when it ends.
+// guest's signature in (signed on their phone: book_sign), beside their portrait and an arrival
+// time, once everyone has signed. Then the book shuts, slides to the middle and is sealed with wax,
+// and the TV tells the database (book_done) so the phones and the intro carry on.
 //
 // The book is a fixed 1000 × 600 scene scaled to fit, with real 3D: page blocks and board covers
 // with thickness, a front cover that swings on the spine, and loose pages that flip over.
@@ -31,9 +30,36 @@ const HANDS = [
 ];
 const LINE_W = 236;
 
-export function GuestBook({ view, onSkip }: { view: View; onSkip: () => void }) {
-  // Every guest who joined, in seat order. The timetable (lib/gathering/onboarding.ts) counts the same.
+// Pages from earlier parties, so the pages flicking past each look different.
+const PARTIES = [
+  ["Midsummer supper", "21st of June, 1888", ["Hon. Arthur Pell", "Mrs Agatha Rook", "Capt. H. Dunmore", "Miss E. Wren"]],
+  ["The hunt breakfast", "3rd of November, 1888", ["Sir Roland Ashby", "Lady Ashby", "Rev. T. Mallory"]],
+  ["Christmas Eve", "24th of December, 1888", ["Col. J. Pemberton", "Mrs Pemberton", "Dr Silas Crane", "Miss Ivy Crane", "Mr Bertram Hale"]],
+  ["A shooting weekend", "12th of August, 1889", ["Lord Harcourt", "Mr F. Gaunt", "Major Lyle"]],
+  ["Lady Fenwick's birthday", "9th of March, 1890", ["Mrs Clara Doyle", "Miss Rose Doyle", "Mr Edmund Sharpe", "Prof. A. Quill"]],
+  ["The summer fête", "2nd of August, 1890", ["Rev. & Mrs Mallory", "Mr George Tate", "Miss Lavinia Hart"]],
+  ["New Year's Eve", "31st of December, 1890", ["Sir Roland Ashby", "Capt. H. Dunmore", "Mrs Agatha Rook", "Mr Bertram Hale"]],
+  ["A quiet dinner", "6th of May, 1891", ["Dr Silas Crane", "Miss E. Wren"]],
+] as const;
+const FONTS = ["var(--font-sig-a)", "var(--font-sig-b)", "var(--font-sig-c)", "var(--font-kalam)"];
+function oldPage(n: number) {
+  const [what, when, names] = PARTIES[n % PARTIES.length];
+  const rows = names
+    .map((name, i) => `<div class="gb-orow" style="font-family:${FONTS[(n + i) % 4]};font-size:${FONTS[(n + i) % 4].includes("kalam") ? 22 : 32}px">${name}</div>`)
+    .join("");
+  return `<div class="gb-old"><div class="gb-ohead"><b>${what}</b><span>${when}</span></div>${rows}<span class="gb-onum">— ${n + 2} —</span></div>`;
+}
+
+type Book = NonNullable<View["book"]>;
+export function GuestBook({ view, onSkip, onDone }: { view: View; onSkip: () => void; onDone: () => void }) {
   const guests = view.players.filter((p) => p.joined);
+  // Guests sign on their phones; the book lists them in the order they signed.
+  const reg: Book = view.book ?? { signed: {}, order: [], done_at: null };
+  const signers = reg.order.map((id) => guests.find((p) => p.id === id)).filter((p): p is Player => Boolean(p));
+  const latest = useRef(reg);
+  useEffect(() => {
+    latest.current = reg;
+  });
   const [shut, setShut] = useState(false);
 
   // Scale the scene to the space it has.
@@ -75,15 +101,19 @@ export function GuestBook({ view, onSkip }: { view: View; onSkip: () => void }) 
       await until(BOOK_OPEN_AT);
       if (!e.alive) return;
       await openBook(e);
+      await until(BOOK_FIRST_NAME_AT);
+      // Wait until every guest has signed on their phone, then the quill writes them in.
+      while (e.alive && latest.current.order.length < n) await sleep(200);
+      await frame();
       for (let i = 0; i < n; i++) {
-        await until(BOOK_FIRST_NAME_AT + i * BOOK_NAME_MS);
         if (!e.alive) return;
         await writeName(e, i, BOOK_NAME_MS - 700);
       }
-      await until(BOOK_FIRST_NAME_AT + n * BOOK_NAME_MS);
       if (!e.alive) return;
+      await sleep(600);
       setShut(true);
       await shutBook(e);
+      if (e.alive) setTimeout(() => e.alive && onDone(), 1800);
     })();
     return () => {
       e.alive = false;
@@ -124,20 +154,24 @@ export function GuestBook({ view, onSkip }: { view: View; onSkip: () => void }) 
     await sleep(950);
     if (!e.alive) return;
     await flutter(e, 1, 6, 150, 760);
+    // The page facing the register is the last party's, as on the page that just landed.
+    if (title.current) {
+      title.current.innerHTML = oldPage(PARTIES.length - 1);
+      title.current.classList.add("was-title");
+    }
     if (flips.current) flips.current.style.display = "none";
-    quill.current?.classList.add("on");
   }
 
   // Write guest i's name in their hand: the ink is revealed left to right behind the nib.
   async function writeName(e: typeof engine.current, i: number, ms: number) {
     const row = rows.current?.children[i] as HTMLElement | undefined;
     const svg = row?.querySelector("svg");
-    const text = svg?.querySelector("text"), rect = svg?.querySelector("rect");
+    const text = svg?.querySelector<SVGGraphicsElement>(".ink"), rect = svg?.querySelector("rect");
     if (!row || !svg || !text || !rect) return;
     await document.fonts.ready;
     // Long names shrink to fit the line.
     let bb = text.getBBox();
-    if (bb.width > LINE_W) {
+    if (bb.width > LINE_W && text.tagName === "text") {
       text.style.fontSize = `${parseFloat(text.style.fontSize) * (LINE_W / bb.width)}px`;
       bb = text.getBBox();
     }
@@ -174,8 +208,13 @@ export function GuestBook({ view, onSkip }: { view: View; onSkip: () => void }) 
     for (let i = 0; i < n; i++) {
       const f = document.createElement("div");
       f.className = "gb-flip";
-      f.innerHTML = `<div class="gb-fface ff"><i class="gb-fshade"></i></div><div class="gb-fface fb"><i class="gb-fshade"></i></div>`;
-      f.querySelector(".fb")!.insertBefore(tp.cloneNode(true), f.querySelector(".fb .gb-fshade"));
+      const k = dir > 0 ? i : n - 1 - i;
+      f.innerHTML = `<div class="gb-fface ff">${oldPage(k * 2 + 1)}<i class="gb-fshade"></i></div><div class="gb-fface fb">${oldPage(k * 2)}<i class="gb-fshade"></i></div>`;
+      if (dir > 0 && i === n - 1) {
+        const fb = f.querySelector(".fb")!;
+        fb.querySelector(".gb-old")?.remove();
+        fb.insertAdjacentHTML("afterbegin", oldPage(PARTIES.length - 1));
+      }
       host.appendChild(f);
       const z = 1 + (dir > 0 ? n - i : i) * 0.5, a0 = dir > 0 ? 0 : -180, a1 = dir > 0 ? -180 : 0;
       const at = (t: number) => a0 + (a1 - a0) * t;
@@ -204,18 +243,16 @@ export function GuestBook({ view, onSkip }: { view: View; onSkip: () => void }) 
     q?.classList.remove("on");
     await sleep(500);
     if (!e.alive) return;
-    const pages = flutter(e, -1, 5, 130, 720);
-    await sleep(520);
-    if (!e.alive) return;
+    // The cover closes over the pages (no pages fluttering back: while the book closes and slides
+    // to the middle they stuck out past the stage).
     sound().whoosh(1);
     b.classList.add("closed");
-    await pages;
-    await sleep(900);
+    await sleep(1500);
     if (!e.alive) return;
     if (flips.current) flips.current.style.display = "none";
     sound().bookShut();
-    scene.current?.classList.add("shake");
-    setTimeout(() => scene.current?.classList.remove("shake"), 400);
+    scene.current?.classList.add("gb-thump");
+    setTimeout(() => scene.current?.classList.remove("gb-thump"), 400);
     puff(dust.current, 700, 470, 70);
     await sleep(500);
     b.classList.add("centred");
@@ -231,7 +268,7 @@ export function GuestBook({ view, onSkip }: { view: View; onSkip: () => void }) 
 
   return (
     <>
-      <span className="eyebrow">{shut ? "Everyone is here" : "The guest book"}</span>
+      <span className="eyebrow">{shut ? "Everyone is here" : "The guest book · sign on your phone"}</span>
       <div className="gb-box" ref={box}>
         <div className="gb-scene" ref={scene} style={{ transform: `translate(-50%, -50%) scale(${k})`, visibility: k ? "visible" : "hidden" }}>
           <div className="gb-desk">
@@ -251,23 +288,38 @@ export function GuestBook({ view, onSkip }: { view: View; onSkip: () => void }) 
                       <span>Arrived</span>
                     </div>
                     <div ref={rows}>
-                      {guests.map((p, i) => (
-                        <div className="gb-row" key={p.id}>
-                          <i className="gb-pic" style={{ backgroundImage: `url(${picOf(p)})` }} />
-                          <svg className="gb-sig" viewBox="0 0 250 60" preserveAspectRatio="xMinYMid meet">
-                            <defs>
-                              <clipPath id={`gb-ink-${i}`}>
-                                <rect x="0" y="-20" width="0" height="100" />
-                              </clipPath>
-                            </defs>
-                            <text x="6" y="44" clipPath={`url(#gb-ink-${i})`} className="wet" style={{ fontFamily: HANDS[i % HANDS.length].font, fontSize: `${HANDS[i % HANDS.length].size}px` }}>
-                              {p.name ?? "Guest"}
-                            </text>
-                          </svg>
-                          <span className="gb-when">{arrived(i)}</span>
-                        </div>
-                      ))}
-                      {Array.from({ length: Math.max(0, 6 - guests.length) }, (_, i) => (
+                      {signers.map((p, i) => {
+                        const strokes = reg.signed[p.id];
+                        return (
+                          <div className="gb-row" key={p.id}>
+                            <i className="gb-pic" style={{ backgroundImage: `url(${picOf(p)})` }} />
+                            <svg className="gb-sig" viewBox="0 0 250 60" preserveAspectRatio="xMinYMid meet">
+                              <defs>
+                                <clipPath id={`gb-ink-${i}`}>
+                                  <rect x="0" y="-20" width="0" height="100" />
+                                </clipPath>
+                              </defs>
+                              {strokes && strokes.length ? (
+                                // Their own signature, drawn on their phone.
+                                <g className="ink drawn wet" clipPath={`url(#gb-ink-${i})`}>
+                                  {strokes.map((st, k) => (
+                                    <path key={k} d={st.map(([x, y], j) => `${j ? "L" : "M"}${(6 + x * 150).toFixed(1)} ${(2 + y * 60).toFixed(1)}`).join(" ")} />
+                                  ))}
+                                </g>
+                              ) : (
+                                <text x="6" y="44" clipPath={`url(#gb-ink-${i})`} className="ink wet" style={{ fontFamily: HANDS[i % HANDS.length].font, fontSize: `${HANDS[i % HANDS.length].size}px` }}>
+                                  {p.name ?? "Guest"}
+                                </text>
+                              )}
+                            </svg>
+                            <span className="gb-when">
+                              {strokes && strokes.length ? <b className="gb-who">{p.name}</b> : null}
+                              {arrived(i)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                      {Array.from({ length: Math.max(0, 6 - signers.length) }, (_, i) => (
                         <div className="gb-row" key={`blank${i}`} />
                       ))}
                     </div>
@@ -315,6 +367,14 @@ export function GuestBook({ view, onSkip }: { view: View; onSkip: () => void }) 
       </div>
       <div className="gb-foot">
         <Line id={shut ? "book-2" : "book-1"} />
+        {!shut && (
+          <span className="gb-count">
+            <b>
+              {signers.length} of {guests.length}
+            </b>{" "}
+            signed{signers.length < guests.length ? ` · waiting for ${guests.filter((g) => !reg.order.includes(g.id)).map((g) => g.name).join(", ")}` : ""}
+          </span>
+        )}
         <button className="btn quiet" onClick={onSkip}>
           Skip
         </button>

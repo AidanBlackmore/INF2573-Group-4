@@ -8,40 +8,20 @@
 // up a clue about the saboteur (from their crew file), and after each watch the crew meets and
 // votes someone into the airlock.
 
+import { label } from "./bank";
+
 export const TB_TITLE = "Trapped Below";
 export const SUB = "Meridian";
 
 // ---------- the crew file ----------
-// Four light get-to-know questions, each used later (the phone says where). Nothing personal or
-// painful: tastes and choices friends can guess about each other. The first two have fixed choices
-// so the game can check them: the colour is the wire to cut, the spice level is the code. Oxygen
-// bay asks about the "bring" answer in watches 1 and 2 and the last answer in watches 3 and 4.
-// All four can turn up as clues about the saboteur.
-// Roles are dealt after the file, so nobody (not even the saboteur) can tailor their answers.
+// Four questions from the question bank (lib/gathering/bank.ts), drawn per game, and a 1-10 rating.
+// Each player can shuffle any of them for another. Every repair is about a crewmate's answers, and
+// any of the saboteur's can turn up as a clue. Roles are dealt after the file, so nobody (not even
+// the saboteur) can tailor their answers.
+// The engine room's tagged wires use these colours.
 export const WIRE_COLOURS = ["red", "blue", "yellow", "green", "white", "black"] as const;
 export type WireColour = (typeof WIRE_COLOURS)[number];
 export const WIRE_HEX: Record<WireColour, string> = { red: "#d64532", blue: "#3f78d6", yellow: "#e6c13b", green: "#4ea36a", white: "#eef3f3", black: "#1b2124" };
-export const BRING_Q = "Stuck on a submarine for a week: what one thing would you bring?";
-// The last question: pick one (shuffle for another). Short, light, and guessable by friends.
-export const DEEP_QUESTIONS = [
-  "What's your go-to comfort food?",
-  "Where would you go on your dream holiday?",
-  "What's a hobby you'd love to try?",
-  "What's your perfect way to spend a free Saturday?",
-  "What song would you pick for karaoke?",
-  "What's your favourite film or TV show right now?",
-  "If you could have any animal as a pet, what would it be?",
-  "What's your favourite snack?",
-  "What superpower would you pick?",
-  "What's your favourite season?",
-];
-
-export const CREW_FILE = [
-  { q: "What's your favourite colour?", note: "Pick the closest. A crewmate may cut a wire in your colour." },
-  { q: "How spicy do you like your food?", note: "1 = none, 9 = fire. A crewmate may type your number." },
-  { q: BRING_Q, note: "A crewmate may pick your answer from a list." },
-  { q: "", note: "Don't like it? Shuffle for another." },
-];
 
 // Everyone plays as the portrait drawn when they joined. The old crew portraits are only a
 // fallback for a player without one.
@@ -87,10 +67,10 @@ export const PIPE_TYPE = ["I", "L", "I", "L", "L", "L", "I", "L", "L"] as const;
 export const PIPE_TARGET = [0, 2, 1, 1, 0, 2, 0, 3, 0];
 export const PIPE_PATH = [0, 1, 4, 5, 8];
 export const LEAK_JOB: Record<string, { title: string; how: string; fallback: string }> = {
-  pump: { title: "Shake your phone to pump.", how: "Shake hard.", fallback: "Or tap Pump fast." },
-  blow: { title: "Blow into your phone.", how: "Blow steadily at the bottom of your phone.", fallback: "Or press and hold." },
+  pump: { title: "Tap Pump as fast as you can.", how: "", fallback: "" },
+  blow: { title: "Press and hold to clear the intake.", how: "", fallback: "Keep holding until the water is gone." },
   level: { title: "Hold your phone flat.", how: "Keep it flat and still.", fallback: "Keep the bubble in the middle." },
-  hatch: { title: "Hold the hatch shut.", how: "Keep your thumb on it.", fallback: "Keep your thumb on it." },
+  hatch: { title: "Hold the hatch shut.", how: "Keep your thumb on the wheel.", fallback: "Keep your thumb on the wheel." },
 };
 
 // ---------- the captain ----------
@@ -165,10 +145,9 @@ export function drillPairs(players: { id: string }[]): string[][] {
   return groups;
 }
 
-// The evidence board's columns: the four crew file answers.
-export const FIELDS = [
-  { key: "colour", label: "Colour" },
-  { key: "num", label: "Spice" },
-  { key: "bring", label: "Would bring" },
-  { key: "deep", label: "Last answer" },
-] as const;
+// The evidence board's columns: this game's crew-file questions (tb_games.file_qs), four from the
+// bank (lib/gathering/bank.ts) and a 1-10 rating. Keys match the database's tb_facts.field.
+export function tbFields(fileQs: string[] | null | undefined) {
+  const keys = ["q1", "q2", "q3", "q4", "rating"] as const;
+  return keys.map((key, i) => ({ key, q: fileQs?.[i] ?? "", label: label(fileQs?.[i]) || (key === "rating" ? "Rating" : `Question ${i + 1}`) }));
+}

@@ -8,7 +8,8 @@ import { secondsSince, storyProps, track, winnerOf } from "@/lib/analytics";
 import { deep, shake } from "@/lib/gathering/deep";
 import { nameOf, playerOf, type Player, type TbRepair, type View } from "@/lib/gathering/game";
 import { sound } from "@/lib/gathering/sound";
-import { BRIEF_BEATS, COMPARTMENTS, FIELDS, PIPE_PATH, PIPE_TYPE, PLACE_NAME, SUB, TB_TITLE, beatAt, bg, drillPairs, facePic, fmtAir, type Place } from "@/lib/gathering/trapped";
+import { BRIEF_BEATS, COMPARTMENTS, PIPE_PATH, PIPE_TYPE, PLACE_NAME, SUB, TB_TITLE, beatAt, bg, drillPairs, facePic, fmtAir, tbFields, type Place } from "@/lib/gathering/trapped";
+import { label } from "@/lib/gathering/bank";
 import { Caption, colorOf, useNarratedStep } from "../_ui/bits";
 import { BriefScene } from "./briefing";
 
@@ -52,7 +53,7 @@ export function tvPlace(view: View, now: number): Place {
         tb_crew: "quarters",
         tb_orders: "corridor",
         tb_watch: "control",
-        tb_hands: hands === "riddle" ? "sonar" : hands === "pipes" ? "pipewall" : "flooded",
+        tb_hands: hands === "riddle" ? "sonar" : hands === "sabriddle" ? "control" : hands === "pipes" ? "pipewall" : "flooded",
         tb_talk: "galley",
         tb_vote: "galley",
         tb_verdict: "escape",
@@ -514,7 +515,9 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             <h2 className="tb-chapter">{h.done ? (h.ok ? `It was ${nameOf(view, h.subject)}.` : "No majority.") : "Whose file is this?"}</h2>
             <div className="tb-panel tb-logs">
               {(h.riddle ?? []).map((l, i) => (
-                <p key={i}>{l}</p>
+                <p key={i}>
+                  {label(l.q)}: <b>{l.a}</b>
+                </p>
               ))}
             </div>
             <p className="tb-narr">
@@ -527,7 +530,7 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
           </div>
           <div className="tb-col">
             {/* The owner doesn't guess. Until the end only the count shows, so nobody can spot them as the one who never guessed. */}
-            <span className="tag">{h.done ? "Who said who" : `Guesses · ${guessed.size} of ${view.players.length - 1}`}</span>
+            <span className="tag">{h.done ? "Who said who" : `Guesses · ${guessed.size} of ${view.players.length}`}</span>
             <div className="tb-crewrow">
               {view.players.map((p) => (
                 <Crew
@@ -545,6 +548,64 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
                   ["tv", "Read the file on the left."],
                   ["talk", "Guess whose it is. Don't ask."],
                   ["phone", "Tap a name on your phone."],
+                ]}
+              />
+            )}
+          </div>
+        </div>
+      );
+    } else if (h.kind === "sabriddle") {
+      // All hands: one of the saboteur's answers, scrambled. Letters are revealed only when the crew
+      // asks (this button or the host's phone), at random places in the answer.
+      const hx = { ...h, question: h.question ?? "", scrambled: h.scrambled ?? "", word: h.word ?? "", answers: h.answers ?? {} };
+      const said = h.answered;
+      const hint = [...(h.pattern ?? "")].map((c) => (c === " " ? "   " : c)).join(" ");
+      inner = (
+        <div className="tb-row">
+          <div className="tb-col">
+            <span className="tag">All hands · the saboteur&apos;s file</span>
+            <h2 className="tb-chapter">{h.done ? (h.ok ? `“${hx.word}”` : "No majority.") : "Unscramble the saboteur's answer."}</h2>
+            <p className="tb-narr">Question: {hx.question}</p>
+            <div className="tb-scramble">
+              {hx.scrambled.split(/\s+/).map((w, i) => (
+                <span key={i} className="word">
+                  {[...w].map((c, j) => (
+                    <b key={j}>{c}</b>
+                  ))}
+                </span>
+              ))}
+            </div>
+            <div className="tb-hintrow">
+              <p className="tb-hint">
+                <span className="lbl">Hint</span> {hint}
+              </p>
+              {!h.done && (
+                <button className="btn ghost" disabled={busy || hx.hints >= hx.max_hints} onClick={() => run("tb_hint")}>
+                  Reveal a letter
+                </button>
+              )}
+            </div>
+            <p className="tb-narr">
+              {h.done
+                ? h.ok
+                  ? `That's the saboteur's answer. It's on the evidence board now. +1:00`
+                  : "Not enough of you got it. No clue this time."
+                : "Work it out together, then type it on your phone. Stuck? Reveal a letter."}
+            </p>
+          </div>
+          <div className="tb-col">
+            <span className="tag">{h.done ? "What everyone said" : `Answers · ${said.length} of ${view.players.length}`}</span>
+            <div className="tb-crewrow">
+              {view.players.map((p) => (
+                <Crew key={p.id} view={view} player={p} size="sm" note={h.done ? (hx.answers[p.id] ?? "no answer") : said.includes(p.id) ? "Sent" : "Thinking"} dim={!h.done && !said.includes(p.id)} />
+              ))}
+            </div>
+            {!h.done && (
+              <Steps
+                steps={[
+                  ["tv", "Read the scrambled letters."],
+                  ["talk", "Work out the answer together."],
+                  ["phone", "Type it on your phone."],
                 ]}
               />
             )}
@@ -609,7 +670,7 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
               {!h.done && (
                 <Steps
                   steps={[
-                    ["phone", "Do your phone's job: shake, blow, tilt or hold."],
+                    ["phone", "Do your phone's job: tap, hold or tilt."],
                     ["phone", "Keep going. Every job counts."],
                     ["tv", "Water level is on the right."],
                   ]}
@@ -629,7 +690,7 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
       <>
         <Hud view={view} now={now} label="All hands" />
         {inner}
-        <Captain id={h.kind === "riddle" ? "tb-riddle" : h.kind === "pipes" ? "tb-ballast" : "tb-breach"} />
+        <Captain id={h.kind === "riddle" ? "tb-riddle" : h.kind === "sabriddle" ? "tb-logs" : h.kind === "pipes" ? "tb-ballast" : "tb-breach"} />
       </>
     );
   } else if (phase === "tb_talk" || phase === "tb_vote") {
@@ -720,9 +781,14 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             ) : (
               <h2 className="tb-chapter">{r?.tie ? "It's a tie. Nobody is voted out." : "Nobody is voted out."}</h2>
             )}
-            <button className="btn" disabled={busy} onClick={next}>
-              {r?.was_saboteur || view.room.round >= 4 ? "See the ending" : "Next watch"}
-            </button>
+            {r?.was_saboteur ? (
+              // Caught: the ending follows by itself once the captain has announced it.
+              <p className="tb-note">The ending follows in a moment…</p>
+            ) : (
+              <button className="btn" disabled={busy} onClick={next}>
+                {view.room.round >= 4 ? "See the ending" : "Next watch"}
+              </button>
+            )}
           </div>
         </div>
         <Captain id={ej ? (r?.was_saboteur ? "tb-airlock-right" : "tb-airlock-wrong") : "tb-airlock-none"} />
@@ -747,11 +813,11 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
               <div key={f.player} className={`tb-file${f.player === tb.saboteur ? " sab" : ""}`}>
                 <Crew view={view} player={p} size="sm" note={f.player === tb.saboteur ? "Saboteur" : "Crew"} />
                 <p>
-                  Colour <b>{f.colour}</b> · spice <b>{f.num}</b>/9
-                  <br />
-                  Would bring: <b>{f.bring}</b>
-                  <br />
-                  {f.q} <b>{f.a}</b>
+                  {f.qs.map((q, i) => (
+                    <span key={q} className="tb-fline">
+                      {label(q)}: <b>{f.ans[i]}</b>
+                    </span>
+                  ))}
                 </p>
               </div>
             );
@@ -808,6 +874,18 @@ function RepairRow({ view, r }: { view: View; r: TbRepair }) {
           <>
             Wires: <b>{lead}</b> · Manual: <b>{others.join(" & ")}</b>
           </>
+        ) : r.kind === "sonar" ? (
+          <>
+            Console: <b>{lead}</b> · Headset: <b>{others.join(" & ")}</b>
+          </>
+        ) : r.kind === "torpedo" ? (
+          <>
+            Tubes: <b>{lead}</b> · Orders: <b>{others.join(" & ")}</b>
+          </>
+        ) : r.kind === "quarters" ? (
+          <>
+            Locker: <b>{lead}</b> · Packing list: <b>{others.join(" & ")}</b>
+          </>
         ) : (
           <>
             Answers: <b>{lead}</b> · Question: <b>{others.join(" & ")}</b>
@@ -828,16 +906,19 @@ function RepairRow({ view, r }: { view: View; r: TbRepair }) {
 // answer that differs from the saboteur's rules that person out; an identity check clears them.
 function Evidence({ view }: { view: View }) {
   const tb = view.tb!;
-  const sab: Partial<Record<string, string>> = {};
-  for (const l of tb.logs) sab[l.field] = l.value;
-  const fact = (id: string, f: string) => tb.facts.find((x) => x.player === id && x.field === f)?.value;
+  // The columns: this game's crew-file questions. Anyone who shuffled a question has their own
+  // question in that column, shown under their answer; only answers to the same question compare.
+  const fields = tbFields(tb.file_qs);
+  const sab: Partial<Record<string, { q: string; value: string }>> = {};
+  for (const l of tb.logs) sab[l.field] = { q: l.q, value: l.value };
+  const fact = (id: string, f: string) => tb.facts.find((x) => x.player === id && x.field === f);
   return (
     <div className="tb-panel tb-evidence">
       <table>
         <thead>
           <tr>
             <th />
-            {FIELDS.map((f) => (
+            {fields.map((f) => (
               <th key={f.key}>{f.label}</th>
             ))}
             <th />
@@ -846,9 +927,15 @@ function Evidence({ view }: { view: View }) {
         <tbody>
           <tr className="sab">
             <th>Saboteur</th>
-            {FIELDS.map((f) => (
-              <td key={f.key}>{sab[f.key] ?? "?"}</td>
-            ))}
+            {fields.map((f) => {
+              const c = sab[f.key];
+              return (
+                <td key={f.key}>
+                  {c?.value ?? "?"}
+                  {c && c.q !== f.q && <small className="q">{label(c.q)}</small>}
+                </td>
+              );
+            })}
             <td>
               <small>clues</small>
             </td>
@@ -856,14 +943,16 @@ function Evidence({ view }: { view: View }) {
           {view.players.map((p) => {
             const cleared = tb.cleared.includes(p.id);
             let out = cleared;
-            const cells = FIELDS.map((f) => {
+            const cells = fields.map((f) => {
               const v = fact(p.id, f.key);
               const s = sab[f.key];
-              const diff = v !== undefined && s !== undefined && v.trim().toLowerCase() !== s.trim().toLowerCase();
+              const comparable = v !== undefined && s !== undefined && v.q === s.q;
+              const diff = comparable && v.value.trim().toLowerCase() !== s.value.trim().toLowerCase();
               if (diff) out = true;
               return (
-                <td key={f.key} className={v === undefined ? "none" : diff ? "diff" : s !== undefined ? "same" : ""}>
-                  {v ?? "·"}
+                <td key={f.key} className={v === undefined ? "none" : diff ? "diff" : comparable ? "same" : ""}>
+                  {v?.value ?? "·"}
+                  {v && v.q !== f.q && <small className="q">{label(v.q)}</small>}
                 </td>
               );
             });
@@ -879,7 +968,7 @@ function Evidence({ view }: { view: View }) {
           })}
         </tbody>
       </table>
-      <p className="tb-note">A match is suspicious, not proof: friends can share a favourite colour.</p>
+      <p className="tb-note">A match is suspicious, not proof: friends can give the same answer. Only answers to the same question compare.</p>
     </div>
   );
 }

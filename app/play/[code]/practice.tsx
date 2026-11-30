@@ -1,11 +1,13 @@
 "use client";
 
 // Marlowe Manor's onboarding on the phone, before the player picks a detective:
-// 1. While the TV closes the guest book and plays the intro ("what's going on"), the phone says "Eyes on the TV".
+// 1. Everyone signs the guest book on their phone (book_sign). While the TV writes the signatures in
+//    and plays the intro ("what's going on"), the phone says "Eyes on the TV" and offers Skip
+//    (intro_skip: the intro skips once everyone has tapped it).
 // 2. "Have you played before?" Yes skips ahead; no starts the practice round.
 // 3. The practice round: one hour of the night, step by step, on mock screens that look like
 //    the real ones. A spotlight picks out each part and a speech box says what to do there.
-// Nothing here talks to the database, and nobody else sees it (see lib/gathering/onboarding.ts).
+// Apart from the signature and Skip, nothing here talks to the database (see lib/gathering/onboarding.ts).
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -15,8 +17,9 @@ import { INTRO_MS, introAt, introStart, remember, seen } from "@/lib/gathering/o
 import { track } from "@/lib/analytics";
 import { Art, Avatar } from "../../_ui/bits";
 
-export function ManorWelcome({ view, now, onDone }: { view: View; now: () => number; onDone: () => void }) {
+export function ManorWelcome({ view, now, onDone, onSign, onSkip }: { view: View; now: () => number; onDone: () => void; onSign?: (strokes: number[][][]) => void; onSkip?: (on: boolean) => void }) {
   const roomId = view.room.id;
+  const book = view.book;
   // The guest book and then the intro play on the TV first (lib/gathering/onboarding.ts).
   const at = introStart(view);
   const [stage, setStage] = useState<"intro" | "ask" | "practice">(() =>
@@ -43,6 +46,29 @@ export function ManorWelcome({ view, now, onDone }: { view: View; now: () => num
 
   // The TV can jump ahead (Next, Skip), and the phone can't tell, so it doesn't claim which part is
   // showing: it carries on by itself when the intro would end, or when the player taps Continue.
+  // First, everyone signs the guest book on their phone.
+  if (stage === "intro" && book && view.me && !book.order.includes(view.me) && !book.done_at) {
+    return <SignBook onSign={(st) => onSign?.(st)} />;
+  }
+  if (stage === "intro" && book && !book.done_at) {
+    const waiting = view.players.filter((p) => p.joined && !book.order.includes(p.id));
+    return (
+      <div className="p-msg look-up">
+        <div className="look-arrows" aria-hidden>
+          <i />
+          <i />
+          <i />
+        </div>
+        <span className="p-eyebrow">The guest book</span>
+        <h2>Eyes on the TV</h2>
+        <p className="p-small">Signed. Once everyone has signed, the quill writes you all into Lord Fenwick&apos;s book.</p>
+        <p className="p-small">{waiting.length ? `Waiting for ${waiting.map((p) => p.name).join(", ")} to sign.` : "Everyone has signed."}</p>
+      </div>
+    );
+  }
+
+  const mskip = view.mskip ?? [];
+  if (stage === "intro" && mskip.length >= view.players.length) setStage("ask");
   if (stage === "intro") {
     // Progress through the whole thing: the guest book, then the intro.
     const lead = at - new Date(view.room.phase_at).getTime();
@@ -62,15 +88,20 @@ export function ManorWelcome({ view, now, onDone }: { view: View; now: () => num
         <div className="intro-bar" aria-hidden>
           <i style={{ width: `${Math.round(done * 100)}%` }} />
         </div>
-        <button
-          className="p-btn2"
-          onClick={() => {
-            remember("intro", roomId, "skipped");
-            setStage("ask");
-          }}
-        >
-          Done on the TV? Continue
-        </button>
+        {view.me && mskip.includes(view.me) ? (
+          <>
+            <p className="p-small">
+              Waiting for everyone else to skip ({mskip.length} of {view.players.length}).
+            </p>
+            <button className="p-btn2" onClick={() => onSkip?.(false)}>
+              Keep listening
+            </button>
+          </>
+        ) : (
+          <button className="p-btn2" onClick={() => onSkip?.(true)}>
+            Skip: we know how to play
+          </button>
+        )}
       </div>
     );
   }
@@ -113,6 +144,81 @@ export function ManorWelcome({ view, now, onDone }: { view: View; now: () => num
         finish(completed ? "done" : "skipped");
       }}
     />
+  );
+}
+
+// ---------- signing the guest book ----------
+// A pad to sign with a finger. Points are kept as fractions of the pad (0 to 1), so the TV can draw
+// the signature at any size.
+function SignBook({ onSign }: { onSign: (strokes: number[][][]) => void }) {
+  const pad = useRef<HTMLCanvasElement>(null);
+  const strokes = useRef<number[][][]>([]);
+  const [count, setCount] = useState(0);
+  const drawing = useRef(false);
+  const draw = () => {
+    const c = pad.current, g = c?.getContext("2d");
+    if (!c || !g) return;
+    g.clearRect(0, 0, c.width, c.height);
+    g.strokeStyle = "#1d1630";
+    g.lineWidth = 3.2 * (c.width / c.clientWidth);
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    for (const st of strokes.current) {
+      g.beginPath();
+      st.forEach(([x, y], i) => (i ? g.lineTo(x * c.width, y * c.height) : g.moveTo(x * c.width, y * c.height)));
+      g.stroke();
+    }
+  };
+  const at = (e: React.PointerEvent) => {
+    const r = pad.current!.getBoundingClientRect();
+    return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))];
+  };
+  return (
+    <div className="sign-book">
+      <span className="p-eyebrow">The guest book</span>
+      <h2>Sign Lord Fenwick&apos;s visitors&apos; book</h2>
+      <p className="p-small">Write your name with your finger. It goes into the book on the TV.</p>
+      <div className="sign-pad">
+        <canvas
+          ref={pad}
+          width={600}
+          height={240}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drawing.current = true;
+            strokes.current.push([at(e)]);
+            draw();
+          }}
+          onPointerMove={(e) => {
+            if (!drawing.current) return;
+            strokes.current[strokes.current.length - 1].push(at(e));
+            draw();
+          }}
+          onPointerUp={() => {
+            drawing.current = false;
+            setCount(strokes.current.length);
+          }}
+        />
+        <i className="sign-line" />
+        <span className="sign-x">✕</span>
+      </div>
+      <div className="row">
+        <button
+          className="p-btn2"
+          disabled={!count}
+          onClick={() => {
+            strokes.current = [];
+            setCount(0);
+            draw();
+          }}
+        >
+          Clear
+        </button>
+        <button className="p-btn" disabled={!count} onClick={() => onSign(strokes.current.map((st) => st.filter((_, i) => i % 2 === 0 || i === st.length - 1)))}>
+          Sign
+        </button>
+      </div>
+    </div>
   );
 }
 

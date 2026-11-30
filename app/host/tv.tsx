@@ -4,20 +4,21 @@ import { QRCodeSVG } from "qrcode.react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { secondsSince, storyProps, track, winnerOf } from "@/lib/analytics";
 import {
-  BEATS, LOCK_NAME, MEET_PROMPTS, STORIES, TITLE, chapterOf, names, noteText, roomName, type Sky,
+  BEATS, LOCK_NAME, MEET_PROMPTS, PLAN, STORIES, TITLE, WIRE_HEX, chapterOf, names, noteText, roomName, type RoomKey, type Sky,
 } from "@/lib/gathering/content";
 import {
   TIMED, act, alive, clues, nameOf, playerOf, useAdvanceWhenDue, useGame, useSecondsLeft, useTbTick, type View,
 } from "@/lib/gathering/game";
 import { sound, type SoundSettings, type Track } from "@/lib/gathering/sound";
 import { ensureSignedIn, errorMessage, supabase } from "@/lib/supabase";
-import { Art, Avatar, Line, Ring, Tag, ageOf, colorOf, since, useNarratedStep } from "../_ui/bits";
+import { Art, Avatar, KnifeSvg, Line, Ring, Tag, ageOf, colorOf, since, useNarratedStep } from "../_ui/bits";
 import { HousePlan } from "../_ui/house";
-import { INTRO, bookMs, guestsOf, introAt, remember, seen } from "@/lib/gathering/onboarding";
+import { INTRO, introAt, remember, seen } from "@/lib/gathering/onboarding";
 import { GuestBook } from "./guestbook";
 import { PHONE_FOR, marloweFocus } from "@/lib/gathering/focus";
 import { Weather, type WeatherHandle } from "../_ui/weather";
 import { TbBackdrop, TrappedTv, useTrappedTv } from "./trapped";
+import { useLineTime } from "./briefing";
 
 // This tab's room, so a reload rejoins it. sessionStorage: per tab, kept across reloads.
 const TV_ROOM_KEY = "gathering:tv-room";
@@ -158,26 +159,28 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
   // Stepping into a story: a flash and the title (1.8 s), then the manor fades up from black.
   const [, redraw] = useState(0);
   const entered = phase === "lobby" ? ageOf(view.room.phase_at) : Infinity;
-  // Then the guest book (guestbook.tsx), then the intro (lib/gathering/onboarding.ts): four short
-  // beats on what's going on. Both run on a timetable from entering the story, so the phones know
-  // when they end. Once per room on this TV, and skippable.
-  // "Next" and "Skip" jump ahead on this TV only: `jump` is how far ahead of the clock the TV has got.
-  // (Phones keep their own clock; they show "Eyes on the TV" and can carry on whenever the TV is done.)
-  const bookLen = bookMs(guestsOf(view));
+  // Then the guest book (guestbook.tsx): everyone signs on their phone, the quill writes them all in
+  // and the TV shuts the book (book_done). Then the intro (lib/gathering/onboarding.ts): four short
+  // beats on what's going on, timed from when the book shut, so the phones know when it ends. Once
+  // per room on this TV. Everyone tapping Skip on their phone skips it (rooms.mskip).
+  // "Next" jumps ahead on this TV only: `jump` is how far ahead of the clock the TV has got.
+  const bookDone = view.book?.done_at ?? null;
+  const bookLen = bookDone ? new Date(bookDone).getTime() - new Date(view.room.phase_at).getTime() : 10 * 60 * 1000;
   const [jump, setJump] = useState({ at: "", ms: 0 });
   const ahead = jump.at === view.room.phase_at ? jump.ms : 0;
   const clock = entered + ahead;
-  const bookOn = phase === "lobby" && clock < bookLen && seen("book", view.room.id) === null;
+  const bookOn = phase === "lobby" && !bookDone && seen("book", view.room.id) === null;
   const clockIntro = introAt(clock - bookLen);
   // The beat on screen follows the clock but waits for the narrator to finish its line.
   const introStep = useNarratedStep(INTRO_IDS, phase === "lobby" && !bookOn ? (clockIntro.done ? INTRO.length : clockIntro.beat) : 0);
   const intro = { ...clockIntro, beat: Math.min(introStep, INTRO.length - 1), done: introStep >= INTRO.length };
   const [, setIntroSkip] = useState(0);
-  const introOn = phase === "lobby" && !bookOn && !intro.done && seen("intro", view.room.id) === null;
+  const allSkipped = (view.mskip ?? []).length >= view.players.length;
+  const introOn = phase === "lobby" && !bookOn && !intro.done && !allSkipped && seen("intro", view.room.id) === null;
   const skipBook = () => {
     sound().stop();
     remember("book", view.room.id, "skipped");
-    setJump({ at: view.room.phase_at, ms: ahead + Math.max(0, bookLen - clock) + 30 });
+    void run("book_done");
   };
   const skipIntro = () => {
     sound().stop();
@@ -212,6 +215,24 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
     if (phase === "lobby" && intro.done && seen("intro", view.room.id) === null) remember("intro", view.room.id, "watched");
   });
 
+  // A line that appears inside a screen that changes by itself (Trapped Below's briefing cards, the
+  // intro's beats) is read straight away, not at the next reload of the game (up to 4 s later, which
+  // put the captain behind his own pictures).
+  useEffect(() => {
+    const el = tv.current;
+    if (!el) return;
+    let last = "";
+    const mo = new MutationObserver(() => {
+      const ids = [...el.querySelectorAll<HTMLElement>("[data-line]")].map((x) => x.dataset.line).join("|");
+      if (ids !== last) {
+        last = ids;
+        redraw((n) => n + 1);
+      }
+    });
+    mo.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-line"] });
+    return () => mo.disconnect();
+  }, []);
+
   // The narrator reads this screen's lines once.
   useLayoutEffect(() => {
     const ids = phase === "lobby" && !introOn && !bookOn ? [] : [...new Set([...(tv.current?.querySelectorAll<HTMLElement>("[data-line]") ?? [])].map((el) => el.dataset.line!))];
@@ -227,9 +248,9 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
     browse: () => <Browse view={view} busy={busy} onGo={go} onEnter={() => run("enter_story")} />,
     lobby: () =>
       bookOn ? (
-        <GuestBook view={view} onSkip={skipBook} />
+        <GuestBook view={view} onSkip={skipBook} onDone={() => void run("book_done")} />
       ) : introOn ? (
-        <Intro beat={intro.beat} onSkip={skipIntro} onNext={nextBeat} />
+        <Intro view={view} beat={intro.beat} onSkip={skipIntro} onNext={nextBeat} />
       ) : (
         <Lobby view={view} busy={busy} onStart={() => run("start_game")} />
       ),
@@ -750,39 +771,53 @@ function PhoneCue({ view }: { view: View }) {
 }
 
 // Stepping into Marlowe Manor: what's going on, in four beats. Phones show "Eyes on the TV" meanwhile.
-function Intro({ beat, onSkip, onNext }: { beat: number; onSkip: () => void; onNext: () => void }) {
+// Short words for each card (on screen only: the narrator's recorded lines are unchanged).
+const INTRO_TICK = [
+  "Lord Fenwick's birthday dinner. The road has flooded, so nobody leaves before dawn.",
+  "Lord Fenwick is dead. One of you killed him. Your role comes to your phone, in secret.",
+  "Answer 3 questions on your phone. Your answers become notes around the house. The murderer's are the clues.",
+  "Each hour, pairs open a lock and read a torn note. Then everyone talks and votes.",
+];
+// The intro, laid out like Trapped Below's briefing: the card's words and progress on the left, a
+// scene from the game on the right, the narrator's captions along the bottom, Skip on the phones.
+function Intro({ view, beat, onSkip, onNext }: { view: View; beat: number; onSkip: () => void; onNext: () => void }) {
   const b = INTRO[beat];
+  const skips = (view.mskip ?? []).length;
   return (
     <>
-      <span className="eyebrow">How tonight works</span>
-      <div className="tv-grid intro" key={b.id}>
-        <div className="intro-art">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={`/figma/${b.art}.jpg`} alt="" />
-        </div>
-        <div>
+      <span className="eyebrow">
+        How to play · {beat + 1} of {INTRO.length}
+      </span>
+      <div className="mm-brief">
+      <div className="mm-onb">
+        <div className="mm-beat" key={b.id}>
           <span className="intro-kicker">{b.eyebrow}</span>
           <p className="chapter">{b.title}</p>
-          <Line id={b.id} />
-          <div className="intro-dots" aria-label={`Part ${beat + 1} of ${INTRO.length}`}>
+          <p className="mm-tick">{INTRO_TICK[beat]}</p>
+          <ol className="mm-progress" aria-label="How to play">
             {INTRO.map((x, i) => (
-              <i key={x.id} className={i < beat ? "past" : i === beat ? "on" : ""} style={i === beat ? ({ "--secs": `${x.secs}s` } as CSSProperties) : undefined} />
+              <li key={x.id} className={i < beat ? "done" : i === beat ? "cur" : ""} title={x.title} />
             ))}
-          </div>
-          <p className="todo">
-            <b>Eyes on the TV.</b> Your phone carries on when this ends.
-          </p>
+            <li className="then">Then: pick your detective</li>
+          </ol>
           <div className="row">
-            <button className="btn" onClick={onNext}>
+            <button className="btn quiet" onClick={onNext}>
               {beat === INTRO.length - 1 ? "Done" : "Next ›"}
             </button>
-            {beat < INTRO.length - 1 && (
-              <button className="btn quiet" onClick={onSkip}>
-                Skip intro
-              </button>
-            )}
+            <button className="btn quiet" onClick={onSkip} hidden>
+              Skip intro
+            </button>
           </div>
         </div>
+        <div className="mm-stage">
+          <ManorScene view={view} beat={beat} key={b.id} />
+        </div>
+      </div>
+      <p className="mm-note">{skips ? `${skips} of ${view.players.length} want to skip. Everyone has to tap it.` : "Played before? Everyone taps Skip on their phone."}</p>
+      <div className="mm-caption">
+        <span className="lbl">Narrator</span>
+        <Line id={b.id} />
+      </div>
       </div>
     </>
   );
@@ -1184,5 +1219,210 @@ function Ended({ view, busy, onReplay, onAnother, feedbackUrl }: { view: View; b
         )}
       </div>
     </>
+  );
+}
+
+
+// ---------- the intro's scenes ----------
+// One scene per card of the intro, made from the game's own pieces (portraits, the role envelope,
+// the floor plan, a lock, a torn note, the vote), playing out while the narrator reads the card.
+function useSceneClock() {
+  const [t0] = useState(() => Date.now());
+  const [t, setT] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setT((Date.now() - t0) / 1000), 200);
+    return () => clearInterval(id);
+  }, [t0]);
+  return t;
+}
+
+function MiniPhone({ children, label }: { children: React.ReactNode; label?: string }) {
+  return (
+    <div className="mm-phone">
+      <div className="screen">{children}</div>
+      {label && <span className="mm-plabel">{label}</span>}
+    </div>
+  );
+}
+
+function ManorScene({ view, beat }: { view: View; beat: number }) {
+  // While the narrator reads this card, the scene follows his place in the recording.
+  const clock = useSceneClock();
+  const t = useLineTime(INTRO[beat].id, clock);
+  const guests = view.players.filter((p) => p.joined);
+  if (beat === 0) {
+    return (
+      <div className="mm-scene storm">
+        <div className="mm-bg" style={{ backgroundImage: "url(/figma/bg-title-hallway.jpg)" }} />
+        <i className="mm-rain" />
+        <i className={`mm-flash${Math.floor(t * 10) % 34 < 2 ? " on" : ""}`} />
+        <div className="mm-arrive">
+          {guests.map((p, i) => (
+            <div key={p.id} className={`mm-guest${t >= 0.9 + i * 0.35 ? " in" : ""}`}>
+              <Avatar view={view} player={p} size="md" label={p.name ?? ""} />
+            </div>
+          ))}
+        </div>
+        <div className={`mm-tag${t >= 4.45 ? " in" : ""}`}>
+          <b>Road flooded</b>
+          <span>Nobody leaves before dawn</span>
+        </div>
+      </div>
+    );
+  }
+  if (beat === 1) {
+    const dark = t >= 0.3 && t < 1.1;
+    const flicker = t < 0.3 && Math.floor(t * 12) % 2 === 0;
+    const roles = guests.slice(0, 4);
+    return (
+      <div className="mm-scene dark">
+        <div className="mm-bg" style={{ backgroundImage: "url(/figma/bg-vote-dining.jpg)" }} />
+        <i className={`mm-black${dark ? " on" : flicker ? " half" : ""}`} />
+        {t >= 2.8 && t < 5 && (
+          <div className="mm-trifle pop">
+            <KnifeSvg />
+            <span>Lord Fenwick, face-down in the trifle.</span>
+          </div>
+        )}
+        {t >= 5 && (
+          <div className="mm-roles">
+            {roles.map((p, i) => {
+              const killer = i === roles.length - 1;
+              const open = killer ? t >= 5.55 : t >= 5.1 + i * 0.12;
+              return (
+                <div key={p.id} className={`mm-role${open ? " open" : ""}${killer ? " killer" : ""}`}>
+                  {open ? (
+                    <div className="splash pop">
+                      {killer ? (
+                        <div className="memory-art knife">
+                          <KnifeSvg />
+                        </div>
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img className="memory-art" src="/figma/sketch-candle.jpg" alt="" />
+                      )}
+                      <b>{killer ? "Murderer" : "Detective"}</b>
+                    </div>
+                  ) : (
+                    <div className="envelope">
+                      <i className="env-back" />
+                      <i className="env-flap" />
+                      <i className="env-front" />
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img className="env-seal" src="/figma/seal.png" alt="" />
+                    </div>
+                  )}
+                  <small>{killer ? "One phone, in secret" : "Every other phone"}</small>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+  if (beat === 2) {
+    const answer = "Pigeons";
+    const typed = answer.slice(0, Math.max(0, Math.floor((t - 0.9) * 5)));
+    // Notes land around the house; the murderer's are marked as clues.
+    const notes: [RoomKey, boolean][] = [["library", false], ["study", true], ["ballroom", false], ["dining", false], ["kitchen", true], ["billiards", false], ["conservatory", false], ["cellar", false]];
+    return (
+      <div className="mm-scene paper">
+        <div className="mm-split">
+          <MiniPhone label="Your phone">
+            <span className="p-eyebrow">Question 1 of 3</span>
+            <h2>What&apos;s your most irrational fear?</h2>
+            <div className="mm-answer">
+              {typed}
+              <i className="mm-caret" />
+            </div>
+            <span className={`mm-pbtn${t >= 2.4 ? " press" : ""}`}>{t >= 2.6 ? "Saved ✓" : "Next"}</span>
+          </MiniPhone>
+          <div className="mm-plan">
+            <HousePlan view={{ ...view, pairs: [] } as View} />
+            {notes.map(([room, killer], i) => {
+              const [x, y, w, h] = PLAN[room];
+              const shown = t >= 4.16 + i * 0.18;
+              return (
+                <span
+                  key={room}
+                  className={`mm-note${shown ? " in" : ""}${killer && t >= 6.69 ? " clue" : ""}`}
+                  style={{ left: `${((x + w / 2) / 620) * 100}%`, top: `${((y + h / 2 + 10) / 470) * 100}%` }}
+                >
+                  {killer && t >= 6.69 ? "clue" : "note"}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+        <p className={`mm-cap${t >= 7.28 ? " in" : ""}`}>Every answer is a note in the house. The murderer&apos;s notes are the clues.</p>
+      </div>
+    );
+  }
+  // Beat 4: a pair opens a lock, reads the torn note, then everyone votes.
+  const step = t < 1.44 ? 0 : t < 3.57 ? 1 : 2;
+  const pairs = guests.length >= 2 ? [{ idx: 0, members: guests.slice(0, 2).map((p) => p.id), room: "billiards" as RoomKey, lock_type: "fuse", solved: false, tries: 0 }, ...(guests.length >= 4 ? [{ idx: 1, members: guests.slice(2, 4).map((p) => p.id), room: "library" as RoomKey, lock_type: "sketch", solved: false, tries: 0 }] : [])] : [];
+  const suspect = guests[guests.length - 1];
+  const votes = Math.min(guests.length - 1, Math.max(0, Math.floor((t - 5.58) / 0.25) + 1));
+  return (
+    <div className="mm-scene paper">
+      <ol className="mm-steps">
+        {["Open a lock", "Read the note", "Vote"].map((x, i) => (
+          <li key={x} className={i === step ? "cur" : i < step ? "done" : ""}>
+            {x}
+          </li>
+        ))}
+      </ol>
+      {step === 0 && (
+        <div className="mm-plan wide pop">
+          <HousePlan view={{ ...view, pairs } as unknown as View} />
+          <span className="mm-hour">10 pm · pairs to their rooms</span>
+        </div>
+      )}
+      {step === 1 && (
+        <div className="mm-split pop">
+          <MiniPhone label={`${guests[0]?.name ?? "You"} · Billiard Room`}>
+            <span className="where">Fuse box · with {guests[1]?.name ?? "your partner"}</span>
+            <div className="wires">
+              {(["blue", "black", "red", "black"] as const).map((c, k) => (
+                <div key={k} className={`wire${t >= 1.9 && k === 0 ? " mm-cut" : ""}`}>
+                  <b>{k + 1}</b>
+                  <i style={{ background: WIRE_HEX[c] }} />
+                  <span>{c}</span>
+                  <span>{t >= 1.9 && k === 0 ? "Cut ✓" : "Cut"}</span>
+                </div>
+              ))}
+            </div>
+          </MiniPhone>
+          <div className={`mm-torn${t >= 2.3 ? " in" : ""}`}>
+            <span className="p-eyebrow">Behind the lock: a torn note</span>
+            <div className="mm-halves">
+              <q className="l">…the murderer&apos;s biggest fear is: “Pige</q>
+              <q className="r">ons”</q>
+            </div>
+            <small>Each partner sees half. Put them together.</small>
+          </div>
+        </div>
+      )}
+      {step === 2 && (
+        <div className="mm-vote pop">
+          <q className="vote-clue">The murderer&apos;s biggest fear: “Pigeons”</q>
+          <div className="mm-picks">
+            {guests.map((p) => (
+              <div key={p.id} className={`mm-pick${p.id === suspect?.id && votes > 0 ? " hot" : ""}`}>
+                {t >= 4.08 && t < 5.58 && <span className="mm-talk">…</span>}
+                <Avatar view={view} player={p} size="md" label={p.name ?? ""} />
+                <span className="mm-marks">{p.id === suspect?.id && t >= 5.58 ? "|".repeat(votes) : ""}</span>
+                {p.id === suspect?.id && t >= 6.66 && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="mm-stamp" src="/figma/stamp-x.png" alt="" />
+                )}
+              </div>
+            ))}
+          </div>
+          <small>Everyone votes on their phone. Catch the murderer before dawn.</small>
+        </div>
+      )}
+    </div>
   );
 }

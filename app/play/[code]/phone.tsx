@@ -698,7 +698,18 @@ function Onboarding({ ctx, now }: { ctx: Ctx; now: () => number }) {
       </div>
     );
   }
-  if (!me.picked) return welcomed ? <WhoAreYou ctx={ctx} /> : <ManorWelcome view={view} now={now} onDone={() => setWelcomed(true)} />;
+  if (!me.picked)
+    return welcomed ? (
+      <WhoAreYou ctx={ctx} />
+    ) : (
+      <ManorWelcome
+        view={view}
+        now={now}
+        onDone={() => setWelcomed(true)}
+        onSign={(strokes) => void run("book_sign", { p_strokes: strokes })}
+        onSkip={(on) => void run("intro_skip", { p_on: on })}
+      />
+    );
   return <Questions view={view} run={run} busy={busy} error={error} />;
 }
 
@@ -807,7 +818,7 @@ function Questions({ view, run, busy, error }: { view: View; run: Ctx["run"]; bu
       <div className="spacer" />
       <div className="ob-row">
         <button className="p-btn2" type="button" onClick={shuffle}>
-          Shuffle
+          Shuffle question
         </button>
         <button className="p-btn" type="button" disabled={busy} onClick={nextQ}>
           {i === 2 ? "Done" : "Next"}

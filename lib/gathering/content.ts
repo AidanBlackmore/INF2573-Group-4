@@ -2,6 +2,7 @@
 // The rules and anything secret (who the murderer is, lock answers) live in the
 // database; see supabase/migrations/0001_the_gathering.sql.
 
+import { BANK } from "./bank";
 import { INTRO } from "./onboarding";
 
 export const TITLE = "Murder at Marlowe Manor";
@@ -51,52 +52,34 @@ export const STORIES: Story[] = [
   { key: "soon-2", ...COMING },
 ];
 
-// The three questions each player answers. Every answer becomes a note hidden in the house.
-export const QUESTIONS = [
-  "Write down an embarrassing moment.",
-  "What's the weirdest thing you've ever eaten?",
-  "What's a secret talent nobody here knows about?",
-  "What's your most irrational fear?",
-  "What's the worst gift you've ever given?",
-  "What's a lie you told as a kid that you never confessed?",
-  "What's the strangest thing in your search history?",
-  "What's a song you secretly know every word to?",
-  "What's the pettiest reason you've ever stopped liking someone?",
-  "What's the most useless thing you're weirdly good at?",
-  "What's a rule you break every single day?",
-  "What's the worst haircut you've ever had?",
-  "What's the dumbest way you've ever hurt yourself?",
-  "What's a food combination you love that everyone else hates?",
-  "What did you want to be when you grew up, and why?",
-  "What's the most embarrassing thing you've said to a teacher?",
-  "What's a habit you'd never admit to on a first date?",
-  "What's the last thing you cried at?",
-  "What's the strangest compliment you've ever received?",
-  "What would your autobiography be called?",
-];
+// The three questions each player answers, from the question bank shared with Trapped Below
+// (lib/gathering/bank.ts). They can shuffle any of them. Every answer becomes a note hidden in the house.
+export const QUESTIONS = BANK;
 
 // How each answer reads when it's found as a note about the murderer.
 const CLUE_LEAD: Record<string, string> = {
-  "Write down an embarrassing moment.": "the most embarrassing thing the murderer has ever done is",
-  "What's the weirdest thing you've ever eaten?": "the weirdest thing the murderer has ever eaten is",
-  "What's a secret talent nobody here knows about?": "the murderer's secret talent is",
-  "What's your most irrational fear?": "the murderer's most irrational fear is",
-  "What's the worst gift you've ever given?": "the worst gift the murderer has ever given is",
-  "What's a lie you told as a kid that you never confessed?": "a lie the murderer told as a kid and never confessed is",
-  "What's the strangest thing in your search history?": "the strangest thing in the murderer's search history is",
-  "What's a song you secretly know every word to?": "a song the murderer secretly knows every word to is",
-  "What's the pettiest reason you've ever stopped liking someone?": "the pettiest reason the murderer ever stopped liking someone is",
-  "What's the most useless thing you're weirdly good at?": "the most useless thing the murderer is weirdly good at is",
-  "What's a rule you break every single day?": "a rule the murderer breaks every single day is",
-  "What's the worst haircut you've ever had?": "the murderer's worst haircut ever was",
-  "What's the dumbest way you've ever hurt yourself?": "the dumbest way the murderer has ever hurt themselves is",
-  "What's a food combination you love that everyone else hates?": "a food combination the murderer loves (and everyone else hates) is",
-  "What did you want to be when you grew up, and why?": "when the murderer was little, they wanted to be",
-  "What's the most embarrassing thing you've said to a teacher?": "the most embarrassing thing the murderer has said to a teacher is",
-  "What's a habit you'd never admit to on a first date?": "a habit the murderer would never admit to on a first date is",
-  "What's the last thing you cried at?": "the last thing the murderer cried at was",
-  "What's the strangest compliment you've ever received?": "the strangest compliment the murderer has ever received is",
-  "What would your autobiography be called?": "the murderer's autobiography would be called",
+  [BANK[0]]: "what's always in the murderer's bag or pockets is",
+  [BANK[1]]: "the murderer's usual café order is",
+  [BANK[2]]: "the first thing the murderer does when they get home is",
+  [BANK[3]]: "the murderer's lock screen is",
+  [BANK[4]]: "a rule the murderer breaks every single day is",
+  [BANK[5]]: "the murderer's go-to karaoke song is",
+  [BANK[6]]: "a food combo the murderer loves (and everyone hates) is",
+  [BANK[7]]: "what the murderer has rewatched the most is",
+  [BANK[8]]: "what the murderer would order from Lord Fenwick's cook is",
+  [BANK[9]]: "the dumbest way the murderer has hurt themselves is",
+  [BANK[10]]: "the weirdest thing the murderer has ever eaten is",
+  [BANK[11]]: "the most impulsive thing the murderer has bought is",
+  [BANK[12]]: "the murderer's most irrational fear is",
+  [BANK[13]]: "the celebrity the murderer has been told they look like is",
+  [BANK[14]]: "a job the murderer would be weirdly good at is",
+  [BANK[15]]: "what the murderer could teach this group in 10 minutes is",
+  [BANK[16]]: "the murderer's pettiest pet peeve is",
+  [BANK[17]]: "a useless thing the murderer is weirdly good at is",
+  [BANK[18]]: "in a zombie apocalypse, the murderer's role is",
+  [BANK[19]]: "the murderer's autobiography would be called",
+  [BANK[20]]: "the gift the murderer would bring to Lord Fenwick's birthday is",
+  [BANK[21]]: "the murderer's party trick is",
 };
 
 // How a note opens: the murderer's notes say "the murderer", everyone else's "an innocent person".

@@ -23,7 +23,11 @@ export const guestsOf = (view: Timed) => view.players.filter((p) => p.joined).le
 
 // When the intro starts (ms since the epoch, server clock).
 export function introStart(view: Timed): number {
-  return new Date(view.room.phase_at).getTime() + bookMs(guestsOf(view));
+  // Everyone signs the guest book on their phone; the intro starts when the TV has written them all
+  // in and shut the book (book_done). Outside the lobby there's no book: it's long over.
+  const book = (view as Timed & { book?: { done_at: string | null } | null }).book;
+  if (!book) return new Date(view.room.phase_at).getTime() - INTRO_MS;
+  return book.done_at ? new Date(book.done_at).getTime() : Number.POSITIVE_INFINITY;
 }
 
 export type IntroBeat = { id: string; eyebrow: string; title: string; text: string; art: string; secs: number };

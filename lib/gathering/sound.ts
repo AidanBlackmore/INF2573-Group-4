@@ -7,6 +7,7 @@
 // README) and otherwise on the first click or key press on the TV page.
 
 import { LINES, lineWords, spokenWord } from "./lines";
+import { WORD_TIMES } from "./captions";
 
 // volume is the master volume (0 to 100) for everything the TV plays: music, the narrator and the
 // sound effects. muted silences all of it at once (and stops the narrator mid-line).
@@ -326,6 +327,23 @@ export class Sound {
   stop() {
     this.cues = [];
     this.start([]);
+  }
+
+  // How far into line id the narrator is, in seconds of its recording (null when it isn't
+  // playing that line). Scenes use it to land each picture on the word that describes it.
+  position(id: string): number | null {
+    const l = this.live;
+    if (!l || l.id !== id || this.state !== "playing") return null;
+    if (l.el) return l.el.currentTime;
+    // The browser's voice: estimate from the word it's on.
+    const w = l.word ?? l.from;
+    const times = WORD_TIMES[id];
+    return w !== null && w !== undefined && times ? (times[w] ?? null) : null;
+  }
+
+  // Whether the narrator will read lines now (not muted, switched off or blocked by the browser).
+  willRead() {
+    return !this.held() && this.state !== "blocked";
   }
 
   // Whether a screen that moves on by itself (an intro, a briefing) may leave line `id`: yes, unless

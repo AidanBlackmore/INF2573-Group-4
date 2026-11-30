@@ -66,7 +66,8 @@ begin
         'forge_note', 'strike', 'cast_vote', 'host_next', 'add_time', 'advance_if_due', 'get_view',
         'pick_color', 'set_name_color', 'use_draw', 'set_name_look', 'we_are_in', 'browse_story', 'enter_story', 'another_story',
         'tb_skip', 'tb_hold', 'tb_dive', 'tb_portrait', 'tb_crew_file', 'tb_start', 'tb_orders', 'tb_restart',
-        'tb_pick', 'tb_bolt', 'tb_sonar', 'tb_riddle', 'tb_rotate', 'tb_leak', 'tb_vote', 'tb_next', 'tb_tick'
+        'tb_pick', 'tb_bolt', 'tb_sonar', 'tb_riddle', 'tb_rotate', 'tb_leak', 'tb_vote', 'tb_next', 'tb_tick',
+        'tb_pack', 'tb_ping', 'tb_fire', 'tb_sabword', 'tb_hint', 'book_sign', 'book_done', 'intro_skip'
       )
   loop
     execute 'drop function ' || r.sig || ' cascade';
@@ -107,6 +108,10 @@ create table public.rooms (
   task_secs int not null default 120 check (task_secs between 20 and 600),
   talk_secs int not null default 120 check (talk_secs between 10 and 600),
   vote_secs int not null default 120 check (vote_secs between 10 and 600),
+  -- Marlowe Manor's guest book: when the TV finished writing everyone in (or skipped it). Null until then.
+  book_at timestamptz,
+  -- Marlowe Manor's intro: who has tapped Skip on their phone (everyone skips it).
+  mskip uuid[] not null default '{}',
   -- Bumped on every change, so Realtime wakes every screen.
   version bigint not null default 0,
   created_at timestamptz not null default now()
@@ -137,6 +142,9 @@ create table public.players (
   -- Opened the role envelope / tapped "Got it".
   opened boolean not null default false,
   ready boolean not null default false,
+  -- Their signature in Marlowe Manor's guest book: strokes of [x, y] points, fractions of the pad.
+  signature jsonb check (signature is null or (jsonb_typeof(signature) = 'array' and octet_length(signature::text) <= 40000)),
+  signed_at timestamptz,
   -- Ghosts: 'killed' by the murderer or 'ejected' by the vote.
   dead text check (dead in ('killed', 'ejected')),
   dead_at timestamptz,
@@ -1042,6 +1050,79 @@ begin
 end;
 $$;
 
+-- Marlowe Manor's guest book: every guest signs on their phone; once all have, the TV's quill writes
+-- them in, then the TV closes the book (book_done) and the intro starts.
+create function public.book_sign(p_room_id uuid, p_strokes jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_room public.rooms := private.lock_room(p_room_id);
+  v_me public.players := private.me(p_room_id);
+  v_points int;
+begin
+  if v_me.id is null then
+    raise exception 'You are not in this room';
+  end if;
+  if v_room.phase <> 'lobby' or v_room.book_at is not null or v_me.signed_at is not null then
+    return;
+  end if;
+  if jsonb_typeof(p_strokes) <> 'array' or jsonb_array_length(p_strokes) not between 1 and 60 then
+    raise exception 'Sign first';
+  end if;
+  if exists (select 1 from jsonb_array_elements(p_strokes) st where jsonb_typeof(st) <> 'array') then
+    raise exception 'That signature didn''t come through';
+  end if;
+  select coalesce(sum(jsonb_array_length(st)), 0) into v_points from jsonb_array_elements(p_strokes) st;
+  if v_points < 2 or v_points > 2000 or octet_length(p_strokes::text) > 40000 then
+    raise exception 'That signature didn''t come through';
+  end if;
+  update public.players set signature = p_strokes, signed_at = now() where id = v_me.id;
+  perform private.touch(p_room_id);
+end;
+$$;
+
+-- The TV has written everyone in and shut the book (or skipped it): the intro starts.
+create function public.book_done(p_room_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_room public.rooms := private.lock_room(p_room_id);
+begin
+  perform private.require_controller(v_room);
+  if v_room.phase <> 'lobby' or v_room.book_at is not null then
+    return;
+  end if;
+  update public.rooms set book_at = now() where id = p_room_id;
+  perform private.touch(p_room_id);
+end;
+$$;
+
+-- Skip Marlowe Manor's intro: it skips once everyone has tapped Skip. Tap again to take it back.
+create function public.intro_skip(p_room_id uuid, p_on boolean)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_room public.rooms := private.lock_room(p_room_id);
+  v_me public.players := private.me(p_room_id);
+begin
+  if v_me.id is null or v_room.phase <> 'lobby' then
+    return;
+  end if;
+  update public.rooms set mskip = case when p_on then array_append(array_remove(mskip, v_me.id), v_me.id) else array_remove(mskip, v_me.id) end
+  where id = p_room_id;
+  perform private.touch(p_room_id);
+end;
+$$;
+
 -- Marlowe Manor, step 1: "Who are you tonight?" The detective portrait (the name is from the lobby).
 create function public.set_identity(p_room_id uuid, p_name text, p_portrait int)
 returns public.players
@@ -1733,13 +1814,17 @@ create table public.tb_games (
   slips int not null default 0,
   slip_at timestamptz,
   dive_at timestamptz,
+  -- The crew file's questions this game: four from the bank, then a 1-10 rating (each player can
+  -- shuffle any of them for another one before filing).
+  file_qs text[],
   -- The air clock: while it runs, air_at is when it reaches zero; while paused, air_left holds what's left.
   air_running boolean not null default false,
   air_at timestamptz,
   air_left int not null default 480,
   depth int not null default 412,
-  -- The all-hands emergency after this watch.
-  hands_kind text check (hands_kind in ('riddle', 'pipes', 'leak')),
+  -- The all-hands emergency after this watch. The third one is the ballast pipes or the hull breach (third_hands).
+  hands_kind text check (hands_kind in ('riddle', 'sabriddle', 'pipes', 'leak')),
+  third_hands text not null default 'leak' check (third_hands in ('pipes', 'leak')),
   hands_done boolean not null default false,
   hands_ok boolean,
   hands_tries int not null default 0,
@@ -1748,6 +1833,13 @@ create table public.tb_games (
   riddle_votes jsonb not null default '{}',
   -- Cleared by an identity check: not the saboteur.
   cleared uuid[] not null default '{}',
+  -- The saboteur's riddle: which of their answers (slot), scrambled, the order letters are revealed
+  -- in when the crew asks for a hint, how many so far, and each phone's answer {player: word}.
+  sab_slot int,
+  sab_scramble text,
+  sab_order int[],
+  sab_hints int not null default 0,
+  sab_answers jsonb not null default '{}',
   pipe_rot int[],
   leak_water real not null default 60,
   leak_at timestamptz,
@@ -1757,9 +1849,9 @@ create table public.tb_games (
   bolt text,
   bolt_watch int,
   bolt_report text,
-  -- Every fix recovers a log about the saboteur, in this order.
-  logs_found int not null default 0,
-  log_rounds int[] not null default '{}',
+  -- Clues about the saboteur found so far: their answers, [{watch, slot, source}]. The first fix of
+  -- each watch turns one up; the saboteur's riddle can add another.
+  clues jsonb not null default '[]',
   fixes int not null default 0,
   result jsonb,
   outcome text check (outcome in ('crew', 'saboteur')),
@@ -1767,52 +1859,58 @@ create table public.tb_games (
   started_at timestamptz
 );
 
--- Secret: each player's crew file.
+-- Secret: each player's crew file: five questions (slots 1 to 4 from the bank, slot 5 a rating) and
+-- their answers (the rating as '1' to '10').
 create table public.tb_crew (
   player_id uuid primary key references public.players (id) on delete cascade,
   room_id uuid not null references public.rooms (id) on delete cascade,
-  colour text not null check (colour in ('red', 'blue', 'yellow', 'green', 'white', 'black')),
-  num int not null check (num between 1 and 9),
-  bring text not null check (char_length(bring) between 1 and 80),
-  deep_q text not null check (char_length(deep_q) between 1 and 200),
-  deep_a text not null check (char_length(deep_a) between 1 and 120)
+  qs text[] not null check (array_length(qs, 1) = 5),
+  ans text[] not null check (array_length(ans, 1) = 5)
 );
 create index tb_crew_room_id_idx on public.tb_crew (room_id);
 
--- Secret: this watch's repairs.
+-- Secret: this watch's repairs. Each is in its own room of the sub:
+-- wires (engine room), guide (oxygen bay), sonar, torpedo (torpedo room), quarters (crew quarters).
 create table public.tb_repairs (
   room_id uuid not null references public.rooms (id) on delete cascade,
   watch int not null,
   idx int not null,
-  kind text not null check (kind in ('wires', 'guide')),
+  kind text not null check (kind in ('wires', 'guide', 'sonar', 'torpedo', 'quarters')),
   members uuid[] not null,
-  -- Wires: the panel holder. Guide: the operator (presses the answer).
+  -- The phone with the controls (panel, answers, console, tubes, locker).
   lead uuid not null,
   -- The crewmate the repair is about.
   target uuid not null,
   place text not null,
+  -- Which of the target's answers it's about (wires: two).
+  slots int[] not null default '{}',
   solved boolean not null default false,
   -- 'ok' (fixed) or 'fail' (out of tries).
   result text check (result in ('ok', 'fail')),
   tries int not null default 0,
   msg text not null default '',
-  -- Wires: two hints for the manual {not: [colour, colour], parity: 'odd'|'even'}.
-  hint jsonb,
-  -- Guide: the answers shown [{a, owner}], the one the log rules out, the wrong picks, the right pick.
+  -- Wires: two banks [{slot, q, tags, real, rule_out}].
+  banks jsonb,
+  -- Oxygen bay and crew quarters: the answers shown [{a, owner}]. Torpedo room: the firing orders [{a, owner}].
   options jsonb,
-  struck int,
+  -- Oxygen bay: the wrong answer each guide rules out (one per guide); quarters: the packing list's two.
+  struck int[] not null default '{}',
+  -- Sonar: whose rating it might be. Torpedo room: whose tube is whose.
+  who uuid[] not null default '{}',
+  -- Sonar: when the headset last played the signal.
+  ping_at timestamptz,
   wrong int[] not null default '{}',
-  pick int,
   solved_at timestamptz,
   primary key (room_id, watch, idx)
 );
 
 -- Secret until shown on the evidence board: answers checked against the crew file.
--- field: colour, num, bring or deep. source: wires, guide or riddle.
+-- field: q1 to q4 or rating (the slot), with the question that player answered. source: wires, guide or riddle.
 create table public.tb_facts (
   room_id uuid not null references public.rooms (id) on delete cascade,
   player_id uuid not null references public.players (id) on delete cascade,
-  field text not null check (field in ('colour', 'num', 'bring', 'deep')),
+  field text not null check (field in ('q1', 'q2', 'q3', 'q4', 'rating')),
+  question text not null,
   value text not null,
   source text not null,
   watch int not null,
@@ -1825,25 +1923,136 @@ alter table public.tb_repairs enable row level security;
 alter table public.tb_facts enable row level security;
 revoke all on public.tb_games, public.tb_crew, public.tb_repairs, public.tb_facts from anon, authenticated;
 
+-- The question bank (BANK in lib/gathering/bank.ts, without Marlowe Manor's own questions) and the
+-- ratings. Change them together with lib/gathering/bank.ts.
+create function private.tb_bank()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array[
+    'What''s always in your bag or pockets?',
+    'What''s your usual café order?',
+    'What''s the first thing you do when you get home?',
+    'What''s on your lock screen?',
+    'What''s a rule you break every single day?',
+    'What''s your go-to karaoke song?',
+    'What food combo do you love that everyone hates?',
+    'What have you rewatched the most?',
+    'What''s the dumbest way you''ve hurt yourself?',
+    'What''s the weirdest thing you''ve ever eaten?',
+    'What''s the most impulsive thing you''ve bought?',
+    'What''s your most irrational fear?',
+    'Which celebrity have you been told you look like?',
+    'What job would you be weirdly good at?',
+    'What could you teach this group in 10 minutes?',
+    'What''s your pettiest pet peeve?',
+    'What useless thing are you weirdly good at?',
+    'In a zombie apocalypse, what''s your role?',
+    'What would your autobiography be called?',
+    'What''s your party trick?'
+  ] $$;
+
+create function private.tb_ratings()
+returns text[]
+language sql
+immutable
+set search_path = ''
+as $$ select array[
+    'How spicy do you like your food?',
+    'How much of a morning person are you?',
+    'How competitive are you?',
+    'How good are you at keeping secrets?',
+    'How messy is your room right now?',
+    'How brave are you in the dark?',
+    'How good a singer do you think you are?',
+    'How likely are you to cry at a film?'
+  ] $$;
+
+-- A slot's key on the evidence board.
+create function private.tb_field(p_slot int)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$ select case when p_slot = 5 then 'rating' else 'q' || p_slot end $$;
+
+-- Two answers match if they're the same give or take case, spaces and punctuation.
+create function private.tb_same(p_a text, p_b text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$ select lower(regexp_replace(coalesce(p_a, ''), '[^[:alnum:]]', '', 'g')) = lower(regexp_replace(coalesce(p_b, ''), '[^[:alnum:]]', '', 'g')) $$;
+
+-- A typed answer counts if it's the right one give or take a typo or two (one per 8 letters, at
+-- least one), ignoring case, spaces and punctuation.
+create function private.tb_close(p_try text, p_word text)
+returns boolean
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  x text := lower(regexp_replace(coalesce(p_try, ''), '[^[:alnum:]]', '', 'g'));
+  y text := lower(regexp_replace(coalesce(p_word, ''), '[^[:alnum:]]', '', 'g'));
+  prev int[];
+  cur int[];
+  i int;
+  j int;
+begin
+  if y = '' then
+    return false;
+  end if;
+  if abs(length(x) - length(y)) > greatest(1, length(y) / 8) then
+    return false;
+  end if;
+  prev := array(select generate_series(0, length(y)));
+  for i in 1..length(x) loop
+    cur := array[i];
+    for j in 1..length(y) loop
+      cur := cur || least(prev[j + 1] + 1, cur[j] + 1, prev[j] + case when substr(x, i, 1) = substr(y, j, 1) then 0 else 1 end);
+    end loop;
+    prev := cur;
+  end loop;
+  return prev[length(y) + 1] <= greatest(1, length(y) / 8);
+end;
+$$;
+
 -- Put a crewmate's answer on the evidence board (once).
-create function private.tb_fact(p_room_id uuid, p_player uuid, p_field text, p_source text)
+create function private.tb_fact(p_room_id uuid, p_player uuid, p_slot int, p_source text)
 returns void
 language plpgsql
 set search_path = ''
 as $$
 declare
-  v_value text;
+  v_crew public.tb_crew;
 begin
-  select case p_field when 'colour' then colour when 'num' then num::text when 'bring' then bring else deep_a end
-  into v_value from public.tb_crew where player_id = p_player;
-  if v_value is null then
+  select * into v_crew from public.tb_crew where player_id = p_player;
+  if v_crew.player_id is null or p_slot not between 1 and 5 then
     return;
   end if;
-  insert into public.tb_facts (room_id, player_id, field, value, source, watch)
-  select p_room_id, p_player, p_field, v_value, p_source, r.round from public.rooms r where r.id = p_room_id
+  insert into public.tb_facts (room_id, player_id, field, question, value, source, watch)
+  select p_room_id, p_player, private.tb_field(p_slot), v_crew.qs[p_slot], v_crew.ans[p_slot], p_source, r.round
+  from public.rooms r where r.id = p_room_id
   on conflict do nothing;
 end;
 $$;
+
+-- The next clue about the saboteur: their answers in this order (the rating third), skipping any
+-- already found. Null when there are none left.
+create function private.tb_next_clue(p_game public.tb_games, p_text_only boolean default false)
+returns int
+language sql
+stable
+set search_path = ''
+as $$
+  select s from unnest(array[1, 2, 5, 3, 4]) with ordinality o(s, k)
+  where not exists (select 1 from jsonb_array_elements(p_game.clues) c where (c ->> 'slot')::int = o.s)
+    and (not p_text_only or o.s <> 5)
+  order by k limit 1;
+$$;
+
 
 -- How long the captain's briefing lasts on the TV (the lines plus pauses), in seconds: BRIEF_SECS in lib/gathering/trapped.ts.
 create function private.tb_brief_secs()
@@ -1903,7 +2112,7 @@ end;
 $$;
 
 -- A fix adds air and climbs toward the surface. The first fix of each watch also recovers
--- the next log about the saboteur (with a saboteur aboard), so there's one new clue per meeting.
+-- the next clue about the saboteur (with a saboteur aboard), so there's one new clue per meeting.
 create function private.tb_fixed(p_room_id uuid, p_air int)
 returns void
 language plpgsql
@@ -1911,35 +2120,42 @@ set search_path = ''
 as $$
 declare
   v_room public.rooms;
+  v_game public.tb_games;
+  v_slot int;
 begin
   select * into v_room from public.rooms where id = p_room_id;
+  select * into v_game from public.tb_games where room_id = p_room_id for update;
   perform private.tb_add_air(p_room_id, p_air);
-  update public.tb_games set fixes = fixes + 1, depth = greatest(0, depth - 40),
-    logs_found = case when saboteur_id is not null and logs_found < 4 and not v_room.round = any (log_rounds) then logs_found + 1 else logs_found end,
-    log_rounds = case when saboteur_id is not null and logs_found < 4 and not v_room.round = any (log_rounds) then log_rounds || v_room.round else log_rounds end
-  where room_id = p_room_id;
+  update public.tb_games set fixes = fixes + 1, depth = greatest(0, depth - 40) where room_id = p_room_id;
+  if v_game.saboteur_id is not null and not exists (
+    select 1 from jsonb_array_elements(v_game.clues) c where (c ->> 'watch')::int = v_room.round and c ->> 'source' = 'fix'
+  ) then
+    v_slot := private.tb_next_clue(v_game);
+    if v_slot is not null then
+      update public.tb_games set clues = clues || jsonb_build_array(jsonb_build_object('watch', v_room.round, 'slot', v_slot, 'source', 'fix'))
+      where room_id = p_room_id;
+    end if;
+  end if;
 end;
 $$;
 
--- The clues found so far: the saboteur's own answers, one a watch with a fix.
+-- The clues found so far: the saboteur's own answers, with the question they answered.
 create function private.tb_logs(p_room_id uuid)
 returns jsonb
 language sql
 stable
 set search_path = ''
 as $$
-  select coalesce(jsonb_agg(jsonb_build_object('watch', g.log_rounds[l.i], 'text', l.t, 'field', l.f, 'value', l.v) order by l.i), '[]')
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'watch', (c.v ->> 'watch')::int, 'field', private.tb_field(s.slot), 'q', cr.qs[s.slot], 'value', cr.ans[s.slot],
+    'text', case when s.slot = 5 then 'Asked “' || cr.qs[s.slot] || '”, the saboteur said ' || cr.ans[s.slot] || ' out of 10.'
+                 else 'Asked “' || cr.qs[s.slot] || '”, the saboteur said: ' || cr.ans[s.slot] || '.' end
+  ) order by c.k), '[]')
   from public.tb_games g
-  join public.tb_crew c on c.player_id = g.saboteur_id
-  cross join lateral (
-    select * from (values
-      (1, 'The saboteur''s favourite colour is ' || c.colour || '.', 'colour', c.colour),
-      (2, 'The saboteur likes their food ' || c.num || ' out of 9 spicy.', 'num', c.num::text),
-      (3, 'Stuck on a sub for a week, the saboteur would bring: ' || c.bring || '.', 'bring', c.bring),
-      (4, 'Asked “' || c.deep_q || '”, the saboteur answered: ' || c.deep_a || '.', 'deep', c.deep_a)
-    ) v(i, t, f, v)
-  ) l
-  where g.room_id = p_room_id and l.i <= g.logs_found;
+  join public.tb_crew cr on cr.player_id = g.saboteur_id
+  cross join lateral jsonb_array_elements(g.clues) with ordinality c(v, k)
+  cross join lateral (select (c.v ->> 'slot')::int as slot) s
+  where g.room_id = p_room_id;
 $$;
 
 -- The game ends. Outcome 'crew' or 'saboteur'.
@@ -1975,9 +2191,8 @@ begin
 end;
 $$;
 
--- Stock answers for oxygen bay, so every option answers the same question as the real one and the
--- pair can't rule an option out because it's their own or because it answers another question.
--- Keyed by the question text in DEEP_QUESTIONS (lib/gathering/trapped.ts); null is the "bring" question.
+-- Stock answers for each question in the bank: mixed in with the crew's own answers, so the right
+-- one can't be found just by ruling out the answers nobody gave.
 create function private.tb_decoys(p_q text)
 returns text[]
 language sql
@@ -1985,21 +2200,104 @@ immutable
 set search_path = ''
 as $$
   select case p_q
-    when 'What''s your go-to comfort food?' then array['mac and cheese', 'pizza', 'ramen', 'chicken soup', 'chocolate', 'cheese on toast', 'curry', 'pasta', 'chips']
-    when 'Where would you go on your dream holiday?' then array['Japan', 'Italy', 'Iceland', 'New York', 'Bali', 'Greece', 'somewhere with a beach', 'the Alps']
-    when 'What''s a hobby you''d love to try?' then array['pottery', 'surfing', 'rock climbing', 'painting', 'salsa dancing', 'baking', 'skydiving', 'learning guitar']
-    when 'What''s your perfect way to spend a free Saturday?' then array['sleeping in', 'a long walk', 'brunch with friends', 'gaming', 'reading in bed', 'the cinema', 'a road trip', 'cooking something big']
-    when 'What song would you pick for karaoke?' then array['Bohemian Rhapsody', 'Don''t Stop Believin''', 'Dancing Queen', 'Wonderwall', 'Mr Brightside', 'I Will Survive', 'Sweet Caroline', 'Toxic']
-    when 'What''s your favourite film or TV show right now?' then array['Friends', 'The Office', 'Stranger Things', 'a Marvel film', 'Bake Off', 'Breaking Bad', 'Spirited Away', 'Harry Potter']
-    when 'If you could have any animal as a pet, what would it be?' then array['a dog', 'a cat', 'a penguin', 'a red panda', 'a horse', 'an owl', 'a sloth', 'a dragon']
-    when 'What''s your favourite snack?' then array['crisps', 'popcorn', 'chocolate', 'fruit', 'biscuits', 'nachos', 'gummy sweets', 'cheese and crackers']
-    when 'What superpower would you pick?' then array['flying', 'invisibility', 'teleporting', 'reading minds', 'time travel', 'super strength', 'talking to animals', 'never needing sleep']
-    when 'What''s your favourite season?' then array['summer', 'autumn', 'winter', 'spring', 'late summer', 'the first snow']
-    else array['a good book', 'headphones', 'a deck of cards', 'my pillow', 'loads of snacks', 'a guitar', 'a sketchbook', 'a football', 'my best friend', 'a camera', 'a warm blanket', 'board games', 'a journal', 'coffee', 'a puzzle book']
+    when 'What''s always in your bag or pockets?' then array['Keys', 'A tiny notebook', 'Hand cream', 'Headphones', 'A pen that doesn''t work', 'Snacks', 'Sunglasses', 'Plasters']
+    when 'What''s your usual café order?' then array['Hot chocolate', 'Matcha latte', 'Flat white', 'Cappuccino', 'Peppermint tea', 'Iced latte', 'Mocha', 'Just water']
+    when 'What''s the first thing you do when you get home?' then array['Take my shoes off', 'Check the fridge', 'Lie on the floor', 'Change into pyjamas', 'Put the kettle on', 'Feed the cat', 'Put music on', 'Shower']
+    when 'What''s on your lock screen?' then array['My dog', 'A sunset', 'My friends', 'The default wallpaper', 'A meme', 'My cat', 'A beach', 'A painting']
+    when 'What''s a rule you break every single day?' then array['Jaywalking', 'Snoozing my alarm', 'Eating in bed', 'Not making my bed', 'Leaving dishes overnight', 'Phone at dinner', 'Going to bed too late', 'Skipping breakfast']
+    when 'What''s your go-to karaoke song?' then array['Sweet Caroline', 'Livin'' on a Prayer', 'Don''t Stop Believin''', 'Dancing Queen', 'Wonderwall', 'I Will Survive', 'Bohemian Rhapsody', 'Toxic']
+    when 'What food combo do you love that everyone hates?' then array['Fries dipped in a milkshake', 'Pineapple on pizza', 'Peanut butter and pickles', 'Cheese and jam', 'Crisps in a sandwich', 'Honey on pizza', 'Mayo on everything', 'Chocolate and chips']
+    when 'What have you rewatched the most?' then array['Friends', 'The Office', 'Shrek', 'Harry Potter', 'Gilmore Girls', 'Mamma Mia', 'Brooklyn Nine-Nine', 'Spirited Away']
+    when 'What''s the dumbest way you''ve hurt yourself?' then array['Walked into a door', 'Stubbed my toe', 'Fell off a chair', 'A paper cut', 'Tripped over nothing', 'Burned my tongue', 'Hit my head on a cupboard', 'Slipped in the shower']
+    when 'What''s the weirdest thing you''ve ever eaten?' then array['Frog legs', 'A cricket', 'Durian', 'Jellied eels', 'Snails', 'Haggis', 'Blue cheese ice cream', 'Octopus']
+    when 'What''s the most impulsive thing you''ve bought?' then array['A guitar', 'Concert tickets', 'A plane ticket', 'Roller skates', 'A giant plant', 'A kayak', 'A fondue set', 'A cape']
+    when 'What''s your most irrational fear?' then array['Spiders', 'Being late', 'Clowns', 'Birds', 'Escalators', 'The dark', 'Moths', 'Deep water']
+    when 'Which celebrity have you been told you look like?' then array['Zendaya', 'Ed Sheeran', 'Emma Watson', 'Timothée Chalamet', 'Billie Eilish', 'Harry Styles', 'Florence Pugh', 'Dev Patel']
+    when 'What job would you be weirdly good at?' then array['Detective', 'Wedding planner', 'Tour guide', 'Sommelier', 'Air traffic controller', 'Librarian', 'Spy', 'Florist']
+    when 'What could you teach this group in 10 minutes?' then array['How to juggle', 'A card trick', 'How to make fresh pasta', 'Some sign language', 'How to do a cartwheel', 'Origami', 'How to whistle loudly', 'A dance routine']
+    when 'What''s your pettiest pet peeve?' then array['Loud chewing', 'Slow walkers', 'People who are late', 'Wet socks', 'Loud typing', 'Open cupboard doors', 'Being left on read', 'Reply all']
+    when 'What useless thing are you weirdly good at?' then array['Remembering song lyrics', 'Parallel parking', 'Folding fitted sheets', 'Spinning a pen', 'Guessing the time', 'Peeling an orange in one go', 'Rubik''s cube', 'Whistling']
+    when 'In a zombie apocalypse, what''s your role?' then array['The medic', 'The leader', 'The first to go', 'The cook', 'The scout', 'The mechanic', 'The comic relief', 'The one with the plan']
+    when 'What would your autobiography be called?' then array['Running Late', 'Snacks and Regrets', 'It Wasn''t Me', 'Somehow It Worked Out', 'Five More Minutes', 'Plot Twist', 'Main Character', 'Oops']
+    when 'What''s your party trick?' then array['Juggling', 'Card tricks', 'Touching my nose with my tongue', 'Beatboxing', 'Doing the splits', 'Burping the alphabet', 'Rolling my tongue', 'Moonwalking']
+    else array['No idea', 'Something else', 'Nothing', 'It depends', 'Can''t remember', 'A secret']
   end;
 $$;
 
+-- Everyone's answers to one question (from any slot: after shuffling, players can have it in
+-- different places), except the players listed.
+create function private.tb_answers(p_room_id uuid, p_q text, p_except uuid[])
+returns table (a text, owner uuid)
+language sql
+stable
+set search_path = ''
+as $$
+  select btrim(c.ans[s]), c.player_id
+  from public.tb_crew c cross join generate_series(1, 4) s
+  where c.room_id = p_room_id and c.qs[s] = p_q and not c.player_id = any (coalesce(p_except, '{}'));
+$$;
+
+
+-- Options for a question about the target: their answer, up to p_crew answers from other crewmates
+-- (not the players in p_except), topped up with stock answers to p_total. Shuffled, no repeats.
+create function private.tb_options(p_room_id uuid, p_target uuid, p_slot int, p_except uuid[], p_crew int, p_total int)
+returns jsonb
+language plpgsql
+volatile
+set search_path = ''
+as $$
+declare
+  v_q text;
+  v_real text;
+  v_opts jsonb;
+begin
+  select qs[p_slot], btrim(ans[p_slot]) into v_q, v_real from public.tb_crew where player_id = p_target;
+  select coalesce(jsonb_agg(jsonb_build_object('a', a, 'owner', owner)), '[]') into v_opts
+  from (
+    select a, owner from (
+      select distinct on (lower(a)) a, owner
+      from private.tb_answers(p_room_id, v_q, array_append(p_except, p_target))
+      where not private.tb_same(a, v_real)
+      order by lower(a), random()
+    ) u order by random() limit p_crew
+  ) o;
+  select v_opts || coalesce(jsonb_agg(jsonb_build_object('a', d, 'owner', null)), '[]') into v_opts
+  from (
+    select d from unnest(private.tb_decoys(v_q)) d
+    where not private.tb_same(d, v_real)
+      and not exists (select 1 from jsonb_array_elements(v_opts) o where private.tb_same(o ->> 'a', d))
+    order by random()
+    limit greatest(0, p_total - 1 - jsonb_array_length(v_opts))
+  ) s;
+  select jsonb_agg(o order by random()) into v_opts
+  from jsonb_array_elements(v_opts || jsonb_build_array(jsonb_build_object('a', v_real, 'owner', p_target))) o;
+  return v_opts;
+end;
+$$;
+
+
+-- The index of a wrong option: a crewmate's answer if p_crew, else a stock one (falling back to any
+-- wrong one), not one of p_not.
+create function private.tb_wrong_one(p_opts jsonb, p_target uuid, p_crew boolean, p_not int[])
+returns int
+language sql
+volatile
+set search_path = ''
+as $$
+  select (i - 1)::int from jsonb_array_elements(p_opts) with ordinality e(o, i)
+  where (o ->> 'owner') is distinct from p_target::text and not (i - 1)::int = any (coalesce(p_not, '{}'))
+  order by ((o ->> 'owner') is null) = p_crew, random() limit 1;
+$$;
+
+
 -- A watch: fresh pairs (a trio if odd), each with a repair in a room of the sub, about a crewmate.
+-- Five kinds of repair, each in its own room, taken in turn from a starting point that differs per
+-- dive, so over four watches the crew works all over the boat:
+--   wires (engine room): cut the wires tagged with two of the target's answers.
+--   guide (oxygen bay): pick the target's answer out of five; each guide rules one out.
+--   sonar: the headset plays the target's 1-10 rating as pulses; the console says whose it is.
+--   torpedo (torpedo room): load each crewmate's tube with their answer.
+--   quarters (crew quarters): pick the target's answer from the locker; the list rules two out.
 create function private.tb_start_watch(p_room_id uuid)
 returns void
 language plpgsql
@@ -2016,22 +2314,23 @@ declare
   v_kind text;
   v_lead uuid;
   v_target uuid;
-  v_opts jsonb;
-  v_struck int;
-  v_hint jsonb;
-  v_crew public.tb_crew;
   v_watch int;
-  v_real text;
-  -- Every compartment on the blueprint, in an order that hops around the sub. Each repair takes the
-  -- next one along from a starting point that differs per dive, so over four watches the crew works
-  -- all over the boat instead of the same two rooms.
-  v_rooms text[] := array['engine', 'sonar', 'cargo', 'oxygen', 'torpedo', 'ballast', 'control', 'stores', 'galley', 'airlock', 'quarters'];
+  v_slots int[];
+  v_opts jsonb;
+  v_struck int[];
+  v_who uuid[];
+  v_banks jsonb;
+  v_q text;
+  v_s int;
+  v_k int;
+  v_kinds text[] := array['wires', 'guide', 'sonar', 'torpedo', 'quarters'];
+  v_places text[] := array['engine', 'oxygen', 'sonar', 'torpedo', 'quarters'];
   v_start int;
 begin
   select * into v_room from public.rooms where id = p_room_id;
   select * into v_game from public.tb_games where room_id = p_room_id;
   v_watch := v_room.round + 1;
-  v_start := abs(hashtext(p_room_id::text || coalesce(v_game.started_at::text, ''))::bigint) % array_length(v_rooms, 1);
+  v_start := abs(hashtext(p_room_id::text || coalesce(v_game.started_at::text, ''))::bigint) % 5;
 
   -- Everyone repairs, ghosts too.
   select array_agg(id order by random()) into v_order from public.players where room_id = p_room_id;
@@ -2043,7 +2342,8 @@ begin
     if v_i = v_groups - 1 and v_n % 2 = 1 then
       v_members := v_members || v_order[v_n];
     end if;
-    v_kind := case when (v_i + v_watch) % 2 = 0 then 'wires' else 'guide' end;
+    v_k := (v_start + (v_watch - 1) * v_groups + v_i) % 5;
+    v_kind := v_kinds[v_k + 1];
     v_lead := v_members[1];
     -- The repair is about someone outside the pair, so the pair has to know them (or ask them,
     -- and the saboteur may lie). With only three aboard, it's about a partner of the lead.
@@ -2051,58 +2351,84 @@ begin
     if v_target is null then
       v_target := v_members[2 + floor(random() * (array_length(v_members, 1) - 1))::int];
     end if;
-    select * into v_crew from public.tb_crew where player_id = v_target;
+    -- Their answers not on the evidence board yet come first.
+    select array_agg(s order by exists (select 1 from public.tb_facts f where f.room_id = p_room_id and f.player_id = v_target and f.field = 'q' || s), random())
+    into v_slots from generate_series(1, 4) s;
     v_opts := null;
-    v_struck := null;
-    v_hint := null;
-    if v_kind = 'guide' then
-      -- Watches 1 and 2 ask what they'd bring; watches 3 and 4 their answer to their last question.
-      -- Five options: the target's answer, then answers to the same question from crewmates outside
-      -- this repair (the pair knows its own answers, so those would give it away), topped up with
-      -- stock answers to that question. Shuffled.
-      v_real := btrim(case when v_watch <= 2 then v_crew.bring else v_crew.deep_a end);
-      select coalesce(jsonb_agg(jsonb_build_object('a', a, 'owner', player_id)), '[]') into v_opts
-      from (
-        select a, player_id from (
-          select distinct on (lower(a)) a, player_id
-          from (
-            select btrim(case when v_watch <= 2 then c.bring else c.deep_a end) as a, c.player_id
-            from public.tb_crew c
-            where c.room_id = p_room_id and c.player_id <> v_target and not c.player_id = any (v_members)
-              and (v_watch <= 2 or c.deep_q = v_crew.deep_q)
-          ) r
-          where lower(a) <> lower(v_real)
-          order by lower(a), random()
-        ) u
-        order by random()
-        limit 3
-      ) o;
-      select v_opts || coalesce(jsonb_agg(jsonb_build_object('a', d, 'owner', null)), '[]') into v_opts
-      from (
-        select d from unnest(private.tb_decoys(case when v_watch <= 2 then null else v_crew.deep_q end)) d
-        where lower(d) <> lower(v_real)
-          and lower(d) not in (select lower(o ->> 'a') from jsonb_array_elements(v_opts) o)
-        order by random()
-        limit 4 - jsonb_array_length(v_opts)
-      ) s;
-      select jsonb_agg(o order by random()) into v_opts
-      from jsonb_array_elements(v_opts || jsonb_build_array(jsonb_build_object('a', v_real, 'owner', v_target))) o;
-      -- The log rules out one wrong answer: a stock one if there is one.
-      select i - 1 into v_struck from jsonb_array_elements(v_opts) with ordinality e(o, i)
-      where (o ->> 'owner') is distinct from v_target::text
-      order by (o ->> 'owner') is null desc, random() limit 1;
-    else
-      -- Two wire colours that aren't the target's, and whether their number is odd or even.
-      select jsonb_build_object(
-        'not', (select jsonb_agg(c) from (select c from unnest(array['red', 'blue', 'yellow', 'green', 'white', 'black']) c
-                where c <> v_crew.colour order by random() limit 2) x),
-        'parity', case when v_crew.num % 2 = 1 then 'odd' else 'even' end)
-      into v_hint;
+    v_struck := '{}';
+    v_who := '{}';
+    v_banks := null;
+
+    if v_kind = 'torpedo' then
+      -- Up to three crewmates (not the tube loader, outside the pair first) who answered the same
+      -- question as the target, with different answers. Too few: the oxygen bay instead.
+      select qs[v_slots[1]] into v_q from public.tb_crew where player_id = v_target;
+      select array_agg(owner order by owner = v_target desc, rnd) into v_who from (
+        select owner, rnd from (
+          select distinct on (lower(btrim(a))) a, owner, (owner = any (v_members))::int + random() as rnd
+          from private.tb_answers(p_room_id, v_q, array[v_lead])
+          order by lower(btrim(a)), owner = v_target desc, random()
+        ) u order by owner = v_target desc, rnd limit 3
+      ) t;
+      if coalesce(array_length(v_who, 1), 0) < 2 or not v_target = any (v_who) then
+        v_kind := 'guide';
+        v_k := 1;
+        v_who := '{}';
+      else
+        select array_agg(x order by random()) into v_who from unnest(v_who) x;
+        select jsonb_agg(jsonb_build_object('a', a, 'owner', owner) order by random()) into v_opts
+        from (select distinct on (owner) a, owner from private.tb_answers(p_room_id, v_q, '{}') where owner = any (v_who)) t;
+        v_slots := array[v_slots[1]];
+      end if;
     end if;
-    insert into public.tb_repairs (room_id, watch, idx, kind, members, lead, target, place, options, struck, hint)
-    values (p_room_id, v_watch, v_i, v_kind, v_members, v_lead, v_target,
-            v_rooms[1 + (v_start + (v_watch - 1) * v_groups + v_i) % array_length(v_rooms, 1)],
-            v_opts, v_struck, v_hint);
+
+    if v_kind = 'wires' then
+      -- Two banks, each tagged with the crew's answers to one of the target's questions (theirs
+      -- among them) and stock ones, six tags. The manual rules one wrong tag out in each.
+      select jsonb_agg(jsonb_build_object('slot', s, 'q', c.qs[s], 'real', btrim(c.ans[s]), 'tags', t.o,
+        'rule_out', t.o -> private.tb_wrong_one(t.o, v_target, true, '{}')) order by k)
+      into v_banks
+      from public.tb_crew c
+      cross join unnest(v_slots[1:2]) with ordinality u(s, k)
+      cross join lateral (select private.tb_options(p_room_id, v_target, s, '{}', 4, 6) as o) t
+      where c.player_id = v_target;
+      -- Keep only the tag text in the banks the panel sees.
+      select jsonb_agg(b || jsonb_build_object('tags', (select jsonb_agg(o -> 'a') from jsonb_array_elements(b -> 'tags') o),
+        'rule_out', b -> 'rule_out' -> 'a'))
+      into v_banks from jsonb_array_elements(v_banks) b;
+      v_slots := v_slots[1:2];
+    elsif v_kind = 'guide' then
+      -- Five answers to one of the target's questions: theirs, crewmates' from outside this repair
+      -- (the pair knows its own), and stock ones. Each guide rules out a different wrong one.
+      v_opts := private.tb_options(p_room_id, v_target, v_slots[1], v_members, 3, 5);
+      for v_s in 2..array_length(v_members, 1) loop
+        v_struck := v_struck || private.tb_wrong_one(v_opts, v_target, v_s = 3, v_struck);
+      end loop;
+      v_slots := array[v_slots[1]];
+    elsif v_kind = 'quarters' then
+      -- The locker: the target's answer, other crewmates' and stock ones, six in all. The packing
+      -- list rules out a crewmate's answer and one nobody gave.
+      v_opts := private.tb_options(p_room_id, v_target, v_slots[1], '{}', 4, 6);
+      v_struck := array[private.tb_wrong_one(v_opts, v_target, true, '{}')];
+      v_struck := v_struck || private.tb_wrong_one(v_opts, v_target, false, v_struck);
+      v_slots := array[v_slots[1]];
+    elsif v_kind = 'sonar' then
+      -- Whose rating is it: the target and up to two others (not the console), with different ratings.
+      select array_agg(id order by random()) into v_who from (
+        select distinct on (c.ans[5]) c.player_id as id
+        from public.tb_crew c
+        where c.room_id = p_room_id and c.player_id <> v_lead
+          and (c.player_id = v_target or c.ans[5] <> (select ans[5] from public.tb_crew where player_id = v_target))
+        order by c.ans[5], c.player_id = v_target desc, (c.player_id = any (v_members)), random()
+      ) t;
+      select array_agg(x order by x = v_target desc, random()) into v_who from unnest(v_who) x;
+      v_who := v_who[1:3];
+      select array_agg(x order by random()) into v_who from unnest(v_who) x;
+      v_slots := array[5];
+    end if;
+
+    insert into public.tb_repairs (room_id, watch, idx, kind, members, lead, target, place, slots, banks, options, struck, who)
+    values (p_room_id, v_watch, v_i, v_kind, v_members, v_lead, v_target, v_places[v_k + 1], v_slots, v_banks, v_opts, v_struck, v_who);
   end loop;
 
   update public.tb_games set bolt_report = null, result = null, hands_kind = null, hands_done = false, hands_ok = null,
@@ -2133,6 +2459,8 @@ as $$
 $$;
 
 -- The watch is over (all fixed, or time's up): an emergency, a meeting, or the end.
+-- After watch 1 an identity check, after 2 the saboteur's riddle, after 3 the ballast pipes or the
+-- hull breach (one or the other each game).
 create function private.tb_end_watch(p_room_id uuid)
 returns void
 language plpgsql
@@ -2143,6 +2471,11 @@ declare
   v_game public.tb_games;
   v_kind text;
   v_subject uuid;
+  v_slot int;
+  v_word text;
+  v_scramble text;
+  v_order int[];
+  v_n int;
 begin
   select * into v_room from public.rooms where id = p_room_id;
   select * into v_game from public.tb_games where room_id = p_room_id;
@@ -2150,23 +2483,43 @@ begin
     perform private.tb_after_hands(p_room_id);
     return;
   end if;
-  v_kind := (array['riddle', 'pipes', 'leak'])[v_room.round];
+  v_kind := (array['riddle', 'sabriddle', v_game.third_hands])[v_room.round];
   if v_kind = 'riddle' then
     -- Someone security has cleared: anyone but the saboteur, not already cleared.
     select p.id into v_subject from public.players p join public.tb_crew c on c.player_id = p.id
     where p.room_id = p_room_id and p.id is distinct from v_game.saboteur_id and not p.id = any (v_game.cleared)
     order by random() limit 1;
     if v_subject is null then
-      v_kind := 'pipes';
+      v_kind := v_game.third_hands;
+    end if;
+  end if;
+  if v_kind = 'sabriddle' then
+    -- One of the saboteur's answers not found yet, each word's letters shuffled.
+    v_slot := private.tb_next_clue(v_game, true);
+    select btrim(ans[v_slot]) into v_word from public.tb_crew where player_id = v_game.saboteur_id;
+    if v_slot is null or v_word is null or length(regexp_replace(v_word, '[^[:alpha:]]', '', 'g')) < 3 then
+      v_kind := case when v_game.third_hands = 'pipes' then 'leak' else 'pipes' end;
+    else
+      select string_agg(sw, '  ' order by k) into v_scramble from (
+        select k, case when length(w) > 1 and s = upper(w) then reverse(upper(w)) else s end as sw
+        from (
+          select k, w, (select string_agg(ch, '' order by random()) from regexp_split_to_table(upper(w), '') ch) as s
+          from regexp_split_to_table(v_word, '\s+') with ordinality t(w, k)
+        ) x
+      ) y;
+      v_n := length(regexp_replace(v_word, '[^[:alpha:]]', '', 'g'));
+      select array_agg(i order by random()) into v_order from generate_series(0, v_n - 1) i;
     end if;
   end if;
   update public.tb_games set
     hands_kind = v_kind, hands_done = false, hands_ok = null, hands_tries = 0,
     riddle_subject = v_subject, riddle_votes = '{}',
+    sab_slot = case when v_kind = 'sabriddle' then v_slot end, sab_scramble = v_scramble, sab_order = v_order,
+    sab_hints = 0, sab_answers = '{}',
     pipe_rot = array[1, 0, 0, 3, 2, 1, 1, 1, 3],
     leak_water = 60, leak_at = now() + interval '4 seconds', leak_holding = '{}', leak_floods = 0
   where room_id = p_room_id;
-  perform private.set_phase(p_room_id, 'tb_hands', 120);
+  perform private.set_phase(p_room_id, 'tb_hands', case when v_kind = 'sabriddle' then 150 else 120 end);
 end;
 $$;
 
@@ -2198,7 +2551,8 @@ begin
 end;
 $$;
 
--- Count the votes. Anyone who hasn't voted skips.
+-- Count the votes. Anyone who hasn't voted skips. Catching the saboteur ends the game by itself a
+-- few seconds later (tb_tick), once the captain has said so.
 create function private.tb_reveal_votes(p_room_id uuid)
 returns void
 language plpgsql
@@ -2211,6 +2565,7 @@ declare
   v_top int;
   v_leaders text[];
   v_out text;
+  v_caught boolean;
 begin
   select * into v_room from public.rooms where id = p_room_id;
   select * into v_game from public.tb_games where room_id = p_room_id;
@@ -2228,17 +2583,18 @@ begin
   ) c;
   select array_agg(c ->> 'k') into v_leaders from jsonb_array_elements(v_counts) c where (c ->> 'n')::int = v_top;
   v_out := case when array_length(v_leaders, 1) = 1 and v_leaders[1] <> 'skip' then v_leaders[1] end;
+  v_caught := v_out is not null and v_out::uuid = v_game.saboteur_id;
   if v_out is not null then
     update public.players set dead = 'ejected', dead_at = now() where id = v_out::uuid;
-    if v_out::uuid is distinct from v_game.saboteur_id then
+    if not v_caught then
       perform private.tb_add_air(p_room_id, -60);
     end if;
   end if;
   update public.tb_games set result = jsonb_build_object(
     'counts', v_counts, 'ejected', v_out, 'tie', coalesce(array_length(v_leaders, 1), 0) > 1,
-    'was_saboteur', v_out is not null and v_out::uuid = v_game.saboteur_id
+    'was_saboteur', v_caught
   ) where room_id = p_room_id;
-  perform private.set_phase(p_room_id, 'tb_verdict');
+  perform private.set_phase(p_room_id, 'tb_verdict', case when v_caught then 7 end);
 end;
 $$;
 
@@ -2356,7 +2712,9 @@ $$;
 -- Trapped Below: crew file and sealed orders
 -- ---------------------------------------------------------------------------
 
-create function public.tb_crew_file(p_room_id uuid, p_colour text, p_num int, p_bring text, p_deep_q text, p_deep_a text)
+-- The crew file: five questions and answers. Each player starts from this game's questions
+-- (file_qs) and can swap any for another from the bank (a rating for another rating).
+create function public.tb_crew_file(p_room_id uuid, p_qs text[], p_answers text[])
 returns void
 language plpgsql
 security definer
@@ -2365,6 +2723,7 @@ as $$
 declare
   v_room public.rooms := private.lock_room(p_room_id);
   v_me public.players := private.me(p_room_id);
+  v_i int;
 begin
   if v_me.id is null or v_room.phase <> 'tb_crew' then
     raise exception 'The crew file is closed';
@@ -2372,20 +2731,28 @@ begin
   if v_me.answered then
     raise exception 'Your crew file is already in';
   end if;
-  if p_colour not in ('red', 'blue', 'yellow', 'green', 'white', 'black') then
-    raise exception 'Pick a colour';
+  if coalesce(array_length(p_qs, 1), 0) <> 5 or coalesce(array_length(p_answers, 1), 0) <> 5 then
+    raise exception 'Answer every question';
   end if;
-  if p_num is null or p_num not between 1 and 9 then
-    raise exception 'Pick a number from 1 to 9';
+  for v_i in 1..4 loop
+    if not p_qs[v_i] = any (private.tb_bank()) then
+      raise exception 'That question isn''t in the bank';
+    end if;
+    if char_length(btrim(coalesce(p_answers[v_i], ''))) not between 1 and 80 then
+      raise exception 'Answer to continue.';
+    end if;
+  end loop;
+  if (select count(distinct q) from unnest(p_qs[1:4]) q) <> 4 then
+    raise exception 'Each question once';
   end if;
-  if char_length(btrim(coalesce(p_bring, ''))) not between 1 and 80 or char_length(btrim(coalesce(p_deep_a, ''))) not between 1 and 120 then
-    raise exception 'Answer to continue.';
+  if not p_qs[5] = any (private.tb_ratings()) then
+    raise exception 'That rating isn''t in the bank';
   end if;
-  if char_length(btrim(coalesce(p_deep_q, ''))) not between 1 and 200 then
-    raise exception 'Missing question';
+  if coalesce(p_answers[5], '') !~ '^([1-9]|10)$' then
+    raise exception 'Pick a number from 1 to 10';
   end if;
-  insert into public.tb_crew (player_id, room_id, colour, num, bring, deep_q, deep_a)
-  values (v_me.id, p_room_id, p_colour, p_num, btrim(p_bring), btrim(p_deep_q), btrim(p_deep_a));
+  insert into public.tb_crew (player_id, room_id, qs, ans)
+  values (v_me.id, p_room_id, p_qs, array(select btrim(a) from unnest(p_answers) a));
   update public.players set answered = true where id = v_me.id;
   -- The last crew file in: hand out the orders straight away, nobody has to press anything.
   if not exists (select 1 from public.players where room_id = p_room_id and not answered) then
@@ -2415,13 +2782,63 @@ begin
   delete from public.tb_facts where room_id = p_room_id;
   update public.tb_games set saboteur_id = v_saboteur, cleared = '{}', riddle_subject = null, riddle_votes = '{}', air_running = false, air_at = null, air_left = 480, depth = 412,
     hands_kind = null, hands_done = false, hands_ok = null, bolt = null, bolt_watch = null, bolt_report = null,
-    logs_found = 0, log_rounds = '{}', fixes = 0, result = null, outcome = null, reason = null, started_at = now()
+    third_hands = case when random() < 0.5 then 'pipes' else 'leak' end, sab_answers = '{}', sab_hints = 0,
+    clues = '[]', fixes = 0, result = null, outcome = null, reason = null, started_at = now()
   where room_id = p_room_id;
   update public.players set opened = false, ready = false, dead = null, dead_at = null where room_id = p_room_id;
   update public.rooms set round = 0 where id = p_room_id;
   perform private.set_phase(p_room_id, 'tb_orders');
 end;
 $$;
+
+-- A repair is fixed (adds air, the target's answers go on the evidence board) or fails.
+create function private.tb_repair_done(p_rep public.tb_repairs, p_ok boolean, p_msg text default '')
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_s int;
+  v_who uuid;
+begin
+  update public.tb_repairs set solved = true, result = case when p_ok then 'ok' else 'fail' end, tries = tries + 1, msg = p_msg, solved_at = now()
+  where room_id = p_rep.room_id and watch = p_rep.watch and idx = p_rep.idx;
+  if p_ok then
+    perform private.tb_fixed(p_rep.room_id, private.tb_bonus(p_rep.room_id));
+    if p_rep.kind = 'torpedo' then
+      -- Every tube's crewmate: their answer to that question, wherever it is in their file.
+      foreach v_who in array p_rep.who loop
+        select s into v_s from public.tb_crew c cross join generate_series(1, 4) s
+        where c.player_id = v_who and c.qs[s] = (select qs[p_rep.slots[1]] from public.tb_crew where player_id = p_rep.target) limit 1;
+        perform private.tb_fact(p_rep.room_id, v_who, v_s, 'guide');
+      end loop;
+    else
+      foreach v_s in array p_rep.slots loop
+        perform private.tb_fact(p_rep.room_id, p_rep.target, v_s, case when p_rep.kind = 'wires' then 'wires' else 'guide' end);
+      end loop;
+    end if;
+  end if;
+end;
+$$;
+
+
+-- A wrong try: costs air, and after p_max wrong tries the repair fails.
+create function private.tb_repair_miss(p_rep public.tb_repairs, p_msg text, p_air int, p_max int, p_pick int default null)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_fail boolean := p_rep.tries + 1 >= p_max;
+begin
+  update public.tb_repairs set tries = tries + 1, msg = p_msg,
+    wrong = case when p_pick is null then wrong else wrong || p_pick end,
+    solved = v_fail, result = case when v_fail then 'fail' end, solved_at = case when v_fail then now() end
+  where room_id = p_rep.room_id and watch = p_rep.watch and idx = p_rep.idx;
+  perform private.tb_add_air(p_rep.room_id, -p_air);
+end;
+$$;
+
 
 -- "Play again" from the end: same crew files, new roles. (From the crew file the orders go out by
 -- themselves once everyone has filed; this is kept for that too, in case a screen asks first.)
@@ -2520,9 +2937,9 @@ begin
 end;
 $$;
 
--- Wires: the panel holder restarts the engine with the wire they cut and the code they set:
--- the target's favourite colour and spice level. Three tries.
-create function public.tb_restart(p_room_id uuid, p_cut text, p_code text)
+-- Engine room: the panel holder cuts a tag in each bank, then restarts. Both must be the target's
+-- answers. Three tries.
+create function public.tb_restart(p_room_id uuid, p_a text, p_b text)
 returns boolean
 language plpgsql
 security definer
@@ -2532,35 +2949,26 @@ declare
   v_room public.rooms := private.lock_room(p_room_id);
   v_me public.players := private.me(p_room_id);
   v_rep public.tb_repairs := private.tb_my_repair(p_room_id);
-  v_crew public.tb_crew;
-  v_right int := 0;
+  v_a boolean;
+  v_b boolean;
 begin
   if v_rep.kind <> 'wires' or v_me.id <> v_rep.lead then
     raise exception 'Only the panel holder can restart';
   end if;
-  select * into v_crew from public.tb_crew where player_id = v_rep.target;
-  if p_cut = v_crew.colour then v_right := v_right + 1; end if;
-  if p_code = v_crew.num::text then v_right := v_right + 1; end if;
-  if v_right = 2 then
-    update public.tb_repairs set solved = true, result = 'ok', tries = tries + 1, msg = '', solved_at = now()
-    where room_id = p_room_id and watch = v_rep.watch and idx = v_rep.idx;
-    perform private.tb_fixed(p_room_id, private.tb_bonus(p_room_id));
-    perform private.tb_fact(p_room_id, v_rep.target, 'colour', 'wires');
-    perform private.tb_fact(p_room_id, v_rep.target, 'num', 'wires');
+  v_a := private.tb_same(p_a, v_rep.banks -> 0 ->> 'real');
+  v_b := private.tb_same(p_b, v_rep.banks -> 1 ->> 'real');
+  if v_a and v_b then
+    perform private.tb_repair_done(v_rep, true);
   else
-    update public.tb_repairs set tries = tries + 1, msg = v_right || ' of 2 right',
-      solved = tries + 1 >= 3, result = case when tries + 1 >= 3 then 'fail' end,
-      solved_at = case when tries + 1 >= 3 then now() end
-    where room_id = p_room_id and watch = v_rep.watch and idx = v_rep.idx;
-    perform private.tb_add_air(p_room_id, -10);
+    perform private.tb_repair_miss(v_rep, case when not v_a and not v_b then 'Both cuts were wrong' when not v_a then 'The first cut was wrong' else 'The second cut was wrong' end, 10, 3);
   end if;
   perform private.tb_watch_check(p_room_id);
-  return v_right = 2;
+  return v_a and v_b;
 end;
 $$;
 
--- Oxygen bay: the operator presses the target's answer. A wrong one costs 0:15 and is crossed
--- out; with four answers two wrong picks fail the repair, with three answers one does.
+-- Oxygen bay and crew quarters: press the target's answer. A wrong one costs 0:15 and is crossed
+-- out; two wrong and the repair fails.
 create function public.tb_pick(p_room_id uuid, p_pick int)
 returns boolean
 language plpgsql
@@ -2571,34 +2979,118 @@ declare
   v_room public.rooms := private.lock_room(p_room_id);
   v_me public.players := private.me(p_room_id);
   v_rep public.tb_repairs := private.tb_my_repair(p_room_id);
-  v_n int;
   v_ok boolean;
-  v_fail boolean;
 begin
-  if v_rep.kind <> 'guide' or v_me.id <> v_rep.lead then
+  if v_rep.kind not in ('guide', 'quarters') or v_me.id <> v_rep.lead then
     raise exception 'Only the operator can press';
   end if;
-  v_n := jsonb_array_length(v_rep.options);
-  if p_pick is null or p_pick < 0 or p_pick >= v_n or p_pick = any (v_rep.wrong) then
+  if p_pick is null or p_pick < 0 or p_pick >= jsonb_array_length(v_rep.options) or p_pick = any (v_rep.wrong) then
     raise exception 'Pick one';
   end if;
   v_ok := coalesce((v_rep.options -> p_pick ->> 'owner')::uuid = v_rep.target, false);
   if v_ok then
-    update public.tb_repairs set solved = true, pick = p_pick, result = 'ok', tries = tries + 1, msg = '', solved_at = now()
-    where room_id = p_room_id and watch = v_rep.watch and idx = v_rep.idx;
-    perform private.tb_fixed(p_room_id, private.tb_bonus(p_room_id));
-    perform private.tb_fact(p_room_id, v_rep.target, case when v_rep.watch <= 2 then 'bring' else 'deep' end, 'guide');
+    perform private.tb_repair_done(v_rep, true);
   else
-    v_fail := cardinality(v_rep.wrong) + 1 >= least(2, greatest(1, v_n - 2));
-    update public.tb_repairs set wrong = wrong || p_pick, tries = tries + 1, msg = 'Wrong answer',
-      solved = v_fail, result = case when v_fail then 'fail' end, solved_at = case when v_fail then now() end
-    where room_id = p_room_id and watch = v_rep.watch and idx = v_rep.idx;
-    perform private.tb_add_air(p_room_id, -15);
+    perform private.tb_repair_miss(v_rep, case when v_rep.kind = 'quarters' then 'Not their answer' else 'Wrong answer' end, 15, 2, p_pick);
   end if;
   perform private.tb_watch_check(p_room_id);
   return v_ok;
 end;
 $$;
+
+-- Crew quarters: same as the oxygen bay.
+create function public.tb_pack(p_room_id uuid, p_item int)
+returns boolean
+language sql
+security definer
+set search_path = ''
+as $$ select public.tb_pick(p_room_id, p_item) $$;
+
+
+-- Sonar: the headset plays the signal. Both phones show the pulses.
+create function public.tb_ping(p_room_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_room public.rooms := private.lock_room(p_room_id);
+  v_rep public.tb_repairs := private.tb_my_repair(p_room_id);
+begin
+  if v_rep.kind <> 'sonar' then
+    raise exception 'No signal here';
+  end if;
+  update public.tb_repairs set ping_at = now() where room_id = p_room_id and watch = v_rep.watch and idx = v_rep.idx;
+  perform private.touch(p_room_id);
+end;
+$$;
+
+
+-- Sonar: the console says whose rating it was. Two wrong and the repair fails.
+create function public.tb_sonar(p_room_id uuid, p_pick int)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_room public.rooms := private.lock_room(p_room_id);
+  v_me public.players := private.me(p_room_id);
+  v_rep public.tb_repairs := private.tb_my_repair(p_room_id);
+  v_ok boolean;
+begin
+  if v_rep.kind <> 'sonar' or v_me.id <> v_rep.lead then
+    raise exception 'Only the console can answer';
+  end if;
+  if p_pick is null or p_pick < 0 or p_pick >= cardinality(v_rep.who) or p_pick = any (v_rep.wrong) then
+    raise exception 'Pick one';
+  end if;
+  v_ok := v_rep.who[p_pick + 1] = v_rep.target;
+  if v_ok then
+    perform private.tb_repair_done(v_rep, true);
+  else
+    perform private.tb_repair_miss(v_rep, 'Wrong crewmate', 15, greatest(1, cardinality(v_rep.who) - 1), p_pick);
+  end if;
+  perform private.tb_watch_check(p_room_id);
+  return v_ok;
+end;
+$$;
+
+
+-- Torpedo room: p_load is the firing order (0-based) loaded in each tube, in tube order. Every tube
+-- needs its crewmate's own answer. Three tries.
+create function public.tb_fire(p_room_id uuid, p_load int[])
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_room public.rooms := private.lock_room(p_room_id);
+  v_me public.players := private.me(p_room_id);
+  v_rep public.tb_repairs := private.tb_my_repair(p_room_id);
+  v_n int := cardinality(v_rep.who);
+  v_right int;
+begin
+  if v_rep.kind <> 'torpedo' or v_me.id <> v_rep.lead then
+    raise exception 'Only the tube loader can fire';
+  end if;
+  if coalesce(array_length(p_load, 1), 0) <> v_n then
+    raise exception 'Load every tube';
+  end if;
+  select count(*) into v_right from generate_series(1, v_n) t
+  where p_load[t] between 0 and v_n - 1 and (v_rep.options -> p_load[t] ->> 'owner')::uuid = v_rep.who[t];
+  if v_right = v_n then
+    perform private.tb_repair_done(v_rep, true);
+  else
+    perform private.tb_repair_miss(v_rep, v_right || ' of ' || v_n || ' tubes right', 10, 3);
+  end if;
+  perform private.tb_watch_check(p_room_id);
+  return v_right = v_n;
+end;
+$$;
+
 
 -- The saboteur loosens a bolt: once per watch, felt at the start of the next.
 create function public.tb_bolt(p_room_id uuid, p_place text)
@@ -2660,16 +3152,16 @@ declare
   v_game public.tb_games;
   v_total int;
   v_right int;
+  v_s int;
 begin
   select * into v_game from public.tb_games where room_id = p_room_id for update;
   select count(*), count(*) filter (where value #>> '{}' = v_game.riddle_subject::text)
   into v_total, v_right from jsonb_each(v_game.riddle_votes);
   if v_total > 0 and v_right * 2 > v_total then
     update public.tb_games set cleared = array_append(array_remove(cleared, riddle_subject), riddle_subject) where room_id = p_room_id;
-    perform private.tb_fact(p_room_id, v_game.riddle_subject, 'colour', 'riddle');
-    perform private.tb_fact(p_room_id, v_game.riddle_subject, 'num', 'riddle');
-    perform private.tb_fact(p_room_id, v_game.riddle_subject, 'bring', 'riddle');
-    perform private.tb_fact(p_room_id, v_game.riddle_subject, 'deep', 'riddle');
+    for v_s in 1..5 loop
+      perform private.tb_fact(p_room_id, v_game.riddle_subject, v_s, 'riddle');
+    end loop;
     perform private.tb_hands_done(p_room_id, true);
   else
     update public.tb_games set hands_done = true, hands_ok = false where room_id = p_room_id;
@@ -2679,6 +3171,7 @@ end;
 $$;
 
 -- Identity check: each phone guesses whose file it is (and can change its mind until everyone has).
+-- The file's owner guesses too, so nobody can spot them as the one who didn't.
 create function public.tb_riddle(p_room_id uuid, p_target text)
 returns void
 language plpgsql
@@ -2694,23 +3187,124 @@ begin
   if v_me.id is null or v_room.phase <> 'tb_hands' or v_game.hands_kind <> 'riddle' or v_game.hands_done then
     return;
   end if;
-  -- The file's owner doesn't guess: they keep a straight face while the others work it out.
-  if v_me.id = v_game.riddle_subject then
-    raise exception 'It''s your file: let the others work it out';
-  end if;
   if not exists (select 1 from public.players where id::text = p_target and room_id = p_room_id) then
     raise exception 'Pick someone aboard';
   end if;
   update public.tb_games set riddle_votes = riddle_votes || jsonb_build_object(v_me.id::text, p_target)
   where room_id = p_room_id returning * into v_game;
-  if not exists (select 1 from public.players p where p.room_id = p_room_id and p.id <> v_game.riddle_subject
-                 and not v_game.riddle_votes ? p.id::text) then
+  if not exists (select 1 from public.players p where p.room_id = p_room_id and not v_game.riddle_votes ? p.id::text) then
     perform private.tb_riddle_resolve(p_room_id);
   else
     perform private.touch(p_room_id);
   end if;
 end;
 $$;
+
+-- The saboteur's riddle: settle it with the answers so far. A majority of them close enough to the
+-- saboteur's answer puts it on the evidence board as a clue.
+create function private.tb_sab_resolve(p_room_id uuid)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_room public.rooms;
+  v_game public.tb_games;
+  v_word text;
+  v_total int;
+  v_right int;
+begin
+  select * into v_room from public.rooms where id = p_room_id;
+  select * into v_game from public.tb_games where room_id = p_room_id for update;
+  select btrim(ans[v_game.sab_slot]) into v_word from public.tb_crew where player_id = v_game.saboteur_id;
+  select count(*), count(*) filter (where private.tb_close(value #>> '{}', v_word))
+  into v_total, v_right from jsonb_each(v_game.sab_answers);
+  if v_total > 0 and v_right * 2 > v_total then
+    update public.tb_games set clues = clues || jsonb_build_array(jsonb_build_object('watch', v_room.round, 'slot', v_game.sab_slot, 'source', 'riddle'))
+    where room_id = p_room_id;
+    perform private.tb_hands_done(p_room_id, true);
+  else
+    update public.tb_games set hands_done = true, hands_ok = false where room_id = p_room_id;
+    update public.rooms set deadline = now() + interval '6 seconds', total_secs = 6, version = version + 1 where id = p_room_id;
+  end if;
+end;
+$$;
+
+
+-- The saboteur's riddle: each phone types its answer (and can change it until everyone has).
+-- The saboteur answers too, and can steer the others wrong.
+create function public.tb_sabword(p_room_id uuid, p_word text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_room public.rooms := private.lock_room(p_room_id);
+  v_me public.players := private.me(p_room_id);
+  v_game public.tb_games;
+begin
+  select * into v_game from public.tb_games where room_id = p_room_id for update;
+  if v_me.id is null or v_room.phase <> 'tb_hands' or v_game.hands_kind <> 'sabriddle' or v_game.hands_done then
+    return;
+  end if;
+  if char_length(btrim(coalesce(p_word, ''))) not between 1 and 80 then
+    raise exception 'Type the answer';
+  end if;
+  update public.tb_games set sab_answers = sab_answers || jsonb_build_object(v_me.id::text, btrim(p_word))
+  where room_id = p_room_id returning * into v_game;
+  if not exists (select 1 from public.players p where p.room_id = p_room_id and not v_game.sab_answers ? p.id::text) then
+    perform private.tb_sab_resolve(p_room_id);
+  else
+    perform private.touch(p_room_id);
+  end if;
+end;
+$$;
+
+
+-- The saboteur's riddle: reveal one more letter (the TV's button or the host's phone), at the next
+-- random position. Never the whole answer.
+create function public.tb_hint(p_room_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_room public.rooms := private.lock_room(p_room_id);
+begin
+  perform private.require_controller(v_room);
+  update public.tb_games set sab_hints = least(cardinality(sab_order) - 1, sab_hints + 1)
+  where room_id = p_room_id and hands_kind = 'sabriddle' and not hands_done and v_room.phase = 'tb_hands';
+  perform private.touch(p_room_id);
+end;
+$$;
+
+
+-- The saboteur's answer with the letters revealed so far (the rest as _), or all of it once done.
+create function private.tb_sab_pattern(p_word text, p_order int[], p_hints int, p_all boolean)
+returns text
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  v_out text := '';
+  v_k int := 0;
+  v_ch text;
+begin
+  foreach v_ch in array regexp_split_to_array(coalesce(p_word, ''), '') loop
+    if v_ch ~ '[[:alpha:]]' then
+      v_out := v_out || case when p_all or v_k = any (coalesce(p_order[1:p_hints], '{}')) then upper(v_ch) else '_' end;
+      v_k := v_k + 1;
+    else
+      v_out := v_out || v_ch;
+    end if;
+  end loop;
+  return v_out;
+end;
+$$;
+
 
 -- Pipes: the target rotation of each tile, and which tiles carry the water.
 create function private.tb_pipes_solved(p_rot int[])
@@ -2964,7 +3558,12 @@ begin
       if v_game.dive_at is null or v_game.dive_at > now() - interval '11 seconds' then
         return false;
       end if;
-      -- Everyone plays as the portrait drawn when they joined, straight into the crew file.
+      -- Everyone plays as the portrait drawn when they joined, straight into the crew file:
+      -- four questions from the bank and a rating, drawn for this game.
+      update public.tb_games set file_qs = (
+        select array_agg(q order by random()) from (select q from unnest(private.tb_bank()) q order by random() limit 4) b
+      ) || (select q from unnest(private.tb_ratings()) q order by random() limit 1)
+      where room_id = p_room_id;
       perform private.set_phase(p_room_id, 'tb_crew');
     when 'tb_watch' then
       if private.tb_out_of_air(p_room_id) then
@@ -2985,9 +3584,14 @@ begin
       if not v_late then
         return false;
       end if;
-      -- Time's up on an identity check: settle it with the guesses so far, then show the result.
+      -- Time's up on an identity check or the saboteur's riddle: settle it with the answers so far,
+      -- then show the result.
       if v_game.hands_kind = 'riddle' and not v_game.hands_done then
         perform private.tb_riddle_resolve(p_room_id);
+        return true;
+      end if;
+      if v_game.hands_kind = 'sabriddle' and not v_game.hands_done then
+        perform private.tb_sab_resolve(p_room_id);
         return true;
       end if;
       if not v_game.hands_done then
@@ -3005,6 +3609,12 @@ begin
         return false;
       end if;
       perform private.tb_reveal_votes(p_room_id);
+    when 'tb_verdict' then
+      -- The saboteur was caught: the ending follows by itself once the captain has said so.
+      if not v_late or not coalesce((v_game.result ->> 'was_saboteur')::boolean, false) then
+        return false;
+      end if;
+      perform private.tb_after_verdict(p_room_id);
     else
       return false;
   end case;
@@ -3025,14 +3635,16 @@ declare
   v_out jsonb;
   v_rep public.tb_repairs;
   v_mine jsonb;
+  v_r jsonb;
   v_lead_name text;
-  v_lead_q text;
   v_target_name text;
-  v_question text;
+  v_tq text[];
+  v_ta text[];
+  v_sab_word text;
   v_due timestamptz;
   v_rows int[];
-  v_n int;
   v_k int;
+  v_lead boolean;
 begin
   select * into v_game from public.tb_games where room_id = p_room.id;
   if v_game.room_id is null then
@@ -3053,6 +3665,7 @@ begin
            then greatest(now(), v_game.leak_at) + make_interval(secs => greatest(0, (100 - private.tb_water(v_game)) / private.tb_leak_rate(v_game))) end)
     when 'tb_talk' then p_room.deadline
     when 'tb_vote' then p_room.deadline
+    when 'tb_verdict' then p_room.deadline
     end;
 
   v_out := jsonb_build_object(
@@ -3060,12 +3673,14 @@ begin
     'skip', to_jsonb(v_game.skip), 'holds', to_jsonb(v_game.holds),
     'seal_at', v_game.seal_at, 'sealed_at', v_game.sealed_at, 'slips', v_game.slips, 'slip_at', v_game.slip_at,
     'dive_at', v_game.dive_at,
+    -- The crew file's questions this game (the evidence board's columns).
+    'file_qs', to_jsonb(v_game.file_qs),
     'air', v_air, 'air_running', v_game.air_running, 'air_at', v_game.air_at,
     'depth', v_game.depth, 'saboteur_mode', v_game.saboteur_id is not null,
     'bolt_report', v_game.bolt_report, 'fixes', v_game.fixes,
     'logs', private.tb_logs(p_room.id),
     -- The evidence board: answers checked against the crew file, and who an identity check cleared.
-    'facts', coalesce((select jsonb_agg(jsonb_build_object('player', f.player_id, 'field', f.field, 'value', f.value, 'source', f.source, 'watch', f.watch) order by f.watch, f.field)
+    'facts', coalesce((select jsonb_agg(jsonb_build_object('player', f.player_id, 'field', f.field, 'q', f.question, 'value', f.value, 'source', f.source, 'watch', f.watch) order by f.watch, f.field)
       from public.tb_facts f where f.room_id = p_room.id), '[]'),
     'cleared', to_jsonb(v_game.cleared),
     'due_at', v_due,
@@ -3085,19 +3700,27 @@ begin
   );
 
   if p_room.phase = 'tb_hands' then
+    if v_game.hands_kind = 'sabriddle' then
+      select btrim(ans[v_game.sab_slot]) into v_sab_word from public.tb_crew where player_id = v_game.saboteur_id;
+    end if;
     v_out := v_out || jsonb_build_object('hands', jsonb_build_object(
       'kind', v_game.hands_kind, 'done', v_game.hands_done, 'ok', v_game.hands_ok, 'tries', v_game.hands_tries,
       -- Identity check: the crew file without its name, who has guessed, and (once done) whose it was.
       'riddle', case when v_game.hands_kind = 'riddle' then (
-        select jsonb_build_array(
-          'My favourite colour is ' || c.colour || '.',
-          'I like my food ' || c.num || ' out of 9 spicy.',
-          'Stuck on a sub for a week, I''d bring: ' || c.bring || '.',
-          'Asked “' || c.deep_q || '”, I said: ' || c.deep_a || '.')
-        from public.tb_crew c where c.player_id = v_game.riddle_subject) end,
+        select jsonb_agg(jsonb_build_object('q', c.qs[s], 'a', c.ans[s]) order by s)
+        from public.tb_crew c cross join generate_series(1, 5) s where c.player_id = v_game.riddle_subject) end,
       'guessed', (select coalesce(jsonb_agg(k), '[]') from jsonb_object_keys(v_game.riddle_votes) k),
       'subject', case when v_game.hands_done and v_game.hands_ok then v_game.riddle_subject end,
       'guesses', case when v_game.hands_done then v_game.riddle_votes end,
+      -- The saboteur's riddle: the question, the scrambled letters, the letters revealed so far, who
+      -- has answered, and (once done) the answer and what everyone said.
+      'question', case when v_game.hands_kind = 'sabriddle' then (select qs[v_game.sab_slot] from public.tb_crew where player_id = v_game.saboteur_id) end,
+      'scrambled', case when v_game.hands_kind = 'sabriddle' then v_game.sab_scramble end,
+      'pattern', case when v_game.hands_kind = 'sabriddle' then private.tb_sab_pattern(v_sab_word, v_game.sab_order, v_game.sab_hints, v_game.hands_done) end,
+      'hints', v_game.sab_hints, 'max_hints', greatest(0, cardinality(v_game.sab_order) - 1),
+      'word', case when v_game.hands_kind = 'sabriddle' and v_game.hands_done then v_sab_word end,
+      'answered', (select coalesce(jsonb_agg(k), '[]') from jsonb_object_keys(v_game.sab_answers) k),
+      'answers', case when v_game.hands_done then v_game.sab_answers end,
       'rot', to_jsonb(v_game.pipe_rot),
       'water', private.tb_water(v_game), 'leak_at', v_game.leak_at, 'floods', v_game.leak_floods,
       'hatch_held', cardinality(v_game.leak_holding) > 0,
@@ -3113,7 +3736,7 @@ begin
   if p_room.phase = 'tb_end' then
     v_out := v_out || jsonb_build_object('outcome', v_game.outcome, 'reason', v_game.reason, 'saboteur', v_game.saboteur_id,
       'files', coalesce((
-        select jsonb_agg(jsonb_build_object('player', c.player_id, 'colour', c.colour, 'num', c.num, 'bring', c.bring, 'q', c.deep_q, 'a', c.deep_a))
+        select jsonb_agg(jsonb_build_object('player', c.player_id, 'qs', to_jsonb(c.qs), 'ans', to_jsonb(c.ans)))
         from public.tb_crew c where c.room_id = p_room.id
       ), '[]'));
   end if;
@@ -3123,8 +3746,7 @@ begin
     v_mine := jsonb_build_object(
       'role', case when p_room.phase in ('tb_brief', 'tb_dive', 'tb_crew') then null
                    when p_me.id = v_game.saboteur_id then 'saboteur' else 'crew' end,
-      'crew', (select jsonb_build_object('colour', colour, 'num', num, 'bring', bring, 'q', deep_q, 'a', deep_a)
-               from public.tb_crew where player_id = p_me.id)
+      'crew', (select jsonb_build_object('qs', to_jsonb(qs), 'ans', to_jsonb(ans)) from public.tb_crew where player_id = p_me.id)
     );
     if p_me.id = v_game.saboteur_id then
       v_mine := v_mine || jsonb_build_object('bolt', case when v_game.bolt_watch = p_room.round then v_game.bolt end,
@@ -3133,30 +3755,45 @@ begin
     if p_room.phase = 'tb_watch' then
       select * into v_rep from public.tb_repairs where room_id = p_room.id and watch = p_room.round and p_me.id = any (members);
       if found then
+        v_lead := p_me.id = v_rep.lead;
         select name into v_lead_name from public.players where id = v_rep.lead;
         select name into v_target_name from public.players where id = v_rep.target;
-        select deep_q into v_lead_q from public.tb_crew where player_id = v_rep.target;
-        v_n := array_length(v_rep.members, 1);
-        v_k := array_position(v_rep.members, p_me.id);
-        v_question := case when v_rep.watch <= 2 then 'Stuck on a sub for a week, what one thing would ' || v_target_name || ' bring?'
-                           else v_target_name || ' was asked “' || v_lead_q || '” What did they answer?' end;
-        v_mine := v_mine || jsonb_build_object('repair', jsonb_build_object(
+        select qs, ans into v_tq, v_ta from public.tb_crew where player_id = v_rep.target;
+        -- Which guide this phone is (1 for the first partner, 2 for the second in a trio).
+        v_k := array_position(v_rep.members, p_me.id) - 1;
+        v_r := jsonb_build_object(
           'kind', v_rep.kind, 'place', v_rep.place, 'members', to_jsonb(v_rep.members), 'lead', v_rep.lead,
           'lead_name', v_lead_name, 'solved', v_rep.solved, 'result', v_rep.result, 'tries', v_rep.tries, 'msg', v_rep.msg,
-          'is_lead', p_me.id = v_rep.lead,
-          -- Wires: the manual knows whose wires these are, and two hints. The panel holder has to be told.
-          'target_name', case when v_rep.kind = 'guide' or p_me.id <> v_rep.lead then v_target_name end,
-          'hint', case when v_rep.kind = 'wires' and p_me.id <> v_rep.lead then v_rep.hint end,
-          -- Oxygen bay: both see the question; the operator has the answers, the log rules one out.
-          'question', case when v_rep.kind = 'guide' then v_question end,
-          'options', case when v_rep.kind = 'guide' and p_me.id = v_rep.lead then
-              (select jsonb_agg(o -> 'a') from jsonb_array_elements(v_rep.options) o) end,
-          'wrong', to_jsonb(v_rep.wrong),
-          'max_wrong', case when v_rep.kind = 'guide' then least(2, greatest(1, jsonb_array_length(v_rep.options) - 2)) else 3 end,
-          'struck', case when v_rep.kind = 'guide' and p_me.id <> v_rep.lead then jsonb_build_object(
-              'a', v_rep.options -> v_rep.struck ->> 'a',
-              'owner', (select name from public.players where id = (v_rep.options -> v_rep.struck ->> 'owner')::uuid)) end
-        ));
+          'is_lead', v_lead, 'target_name', v_target_name, 'wrong', to_jsonb(v_rep.wrong),
+          'max_wrong', case v_rep.kind when 'sonar' then greatest(1, cardinality(v_rep.who) - 1) when 'guide' then 2 when 'quarters' then 2 else 3 end,
+          'question', case when v_rep.kind in ('guide', 'quarters', 'torpedo') then v_tq[v_rep.slots[1]] end
+        );
+        if v_rep.kind = 'wires' then
+          -- The panel has the tags; the manual knows which tag in each bank isn't it.
+          v_r := v_r || jsonb_build_object('banks', (
+            select jsonb_agg(jsonb_build_object('key', 'b' || k, 'q', b ->> 'q',
+              'tags', case when v_lead then b -> 'tags' end) order by k)
+            from jsonb_array_elements(v_rep.banks) with ordinality e(b, k)),
+            'rule_out', case when not v_lead then (select jsonb_agg(b -> 'rule_out') from jsonb_array_elements(v_rep.banks) b) end);
+        elsif v_rep.kind = 'guide' then
+          v_r := v_r || jsonb_build_object(
+            'options', case when v_lead then (select jsonb_agg(o -> 'a') from jsonb_array_elements(v_rep.options) o) end,
+            'struck', case when not v_lead and v_rep.struck[v_k] is not null then jsonb_build_object(
+              'a', v_rep.options -> v_rep.struck[v_k] ->> 'a',
+              'owner', (select name from public.players where id = (v_rep.options -> v_rep.struck[v_k] ->> 'owner')::uuid)) end);
+        elsif v_rep.kind = 'quarters' then
+          v_r := v_r || jsonb_build_object(
+            'items', case when v_lead then (select jsonb_agg(o -> 'a') from jsonb_array_elements(v_rep.options) o) end,
+            'not', case when not v_lead then (select jsonb_agg(v_rep.options -> s ->> 'a') from unnest(v_rep.struck) s) end);
+        elsif v_rep.kind = 'sonar' then
+          v_r := v_r || jsonb_build_object('opts', case when v_lead then to_jsonb(v_rep.who) end,
+            'rating_q', v_tq[5], 'pulses', v_ta[5]::int, 'ping_at', v_rep.ping_at);
+        elsif v_rep.kind = 'torpedo' then
+          v_r := v_r || jsonb_build_object('opts', case when v_lead then to_jsonb(v_rep.who) end,
+            'orders', case when not v_lead then (select jsonb_agg(o -> 'a') from jsonb_array_elements(v_rep.options) o) end,
+            'n_orders', jsonb_array_length(v_rep.options));
+        end if;
+        v_mine := v_mine || jsonb_build_object('repair', v_r);
       end if;
     end if;
     if p_room.phase = 'tb_hands' then
@@ -3164,6 +3801,7 @@ begin
       v_mine := v_mine || jsonb_build_object(
         'guess', v_game.riddle_votes ->> p_me.id::text,
         'riddle_me', v_game.hands_kind = 'riddle' and p_me.id = v_game.riddle_subject,
+        'sab_answer', v_game.sab_answers ->> p_me.id::text,
         'see', v_rows[1], 'turn', v_rows[2],
         'leak', private.tb_leak_role(p_room.id, p_me.id)
       );
@@ -3220,6 +3858,13 @@ begin
       'version', v_room.version, 'focus', v_room.focus, 'focus_dir', v_room.focus_dir,
       'focus_at', v_room.focus_at, 'story', v_room.story
     ),
+    -- Marlowe Manor's guest book (signatures in the order they came in) and who has skipped the intro.
+    'book', case when v_room.story = 'marlowe' and v_room.phase = 'lobby' then jsonb_build_object(
+      'done_at', v_room.book_at,
+      'order', coalesce((select jsonb_agg(p.id order by p.signed_at) from public.players p where p.room_id = p_room_id and p.signed_at is not null), '[]'),
+      'signed', coalesce((select jsonb_object_agg(p.id, p.signature) from public.players p where p.room_id = p_room_id and p.signed_at is not null), '{}')
+    ) end,
+    'mskip', to_jsonb(v_room.mskip),
     'server_now', now(),
     'me', v_me.id,
     'is_tv', v_is_tv,
