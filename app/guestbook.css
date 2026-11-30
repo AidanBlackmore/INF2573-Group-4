@@ -302,3 +302,5 @@
 .gb-fface::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 18px rgba(95, 55, 15, 0.45); background: radial-gradient(ellipse 100% 100% at 50% 50%, transparent 58%, rgba(120, 70, 20, 0.22) 84%, rgba(85, 45, 10, 0.45) 100%); }
 .gb-title .rule { background: linear-gradient(90deg, var(--brown) 0 43%, transparent 43% 57%, var(--brown) 57%); }
 .gb-title .rule::after { background: none; }
+/* The intro's narrated words on the left, captioned word by word (Line). */
+.mm-tick .narration { font: 1.35rem/1.45 var(--body); max-width: 32ch; }

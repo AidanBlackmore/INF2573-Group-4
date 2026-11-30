@@ -787,14 +787,11 @@ function PhoneCue({ view }: { view: View }) {
 
 // Stepping into Marlowe Manor: what's going on, in four beats. Phones show "Eyes on the TV" meanwhile.
 // Short words for each card (on screen only: the narrator's recorded lines are unchanged).
-const INTRO_TICK = [
-  "Lord Fenwick's birthday dinner. The road has flooded, so nobody leaves before dawn.",
-  "Lord Fenwick is dead. One of you killed him. Your role comes to your phone, in secret.",
-  "Answer 3 questions on your phone. Your answers become notes around the house. The murderer's are the clues.",
-  "Each hour, pairs open a lock and read a torn note. Then everyone talks and votes.",
-];
-// The intro, laid out like Trapped Below's briefing: the card's words and progress on the left, a
-// scene from the game on the right, the narrator's captions along the bottom, Skip on the phones.
+// The intro, laid out like Trapped Below's briefing: the card's title and the narrator's words on the
+// left, captioned word by word like every other narrated line (the word being read lit up), with the
+// progress; a scene from the game on the right; Skip on the phones. Before November 30, 2026 the
+// narrated words were a caption bar along the bottom, which fell off a TV window under ~800 px tall,
+// and the left showed a summary that wasn't what the narrator said.
 function Intro({ view, beat, onSkip, onNext }: { view: View; beat: number; onSkip: () => void; onNext: () => void }) {
   const b = INTRO[beat];
   const skips = (view.mskip ?? []).length;
@@ -808,7 +805,9 @@ function Intro({ view, beat, onSkip, onNext }: { view: View; beat: number; onSki
         <div className="mm-beat" key={b.id}>
           <span className="intro-kicker">{b.eyebrow}</span>
           <p className="chapter">{b.title}</p>
-          <p className="mm-tick">{INTRO_TICK[beat]}</p>
+          <div className="mm-tick">
+            <Line id={b.id} />
+          </div>
           <ol className="mm-progress" aria-label="How to play">
             {INTRO.map((x, i) => (
               <li key={x.id} className={i < beat ? "done" : i === beat ? "cur" : ""} title={x.title} />
@@ -829,10 +828,6 @@ function Intro({ view, beat, onSkip, onNext }: { view: View; beat: number; onSki
         </div>
       </div>
       <p className="mm-note">{skips ? `${skips} of ${view.players.length} want to skip. Everyone has to tap it.` : "Played before? Everyone taps Skip on their phone."}</p>
-      <div className="mm-caption">
-        <span className="lbl">Narrator</span>
-        <Line id={b.id} />
-      </div>
       </div>
     </>
   );
