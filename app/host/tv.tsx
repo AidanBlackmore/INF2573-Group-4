@@ -798,7 +798,7 @@ function Intro({ view, beat, onSkip, onNext }: { view: View; beat: number; onSki
             {INTRO.map((x, i) => (
               <li key={x.id} className={i < beat ? "done" : i === beat ? "cur" : ""} title={x.title} />
             ))}
-            <li className="then">Then: pick your detective</li>
+            <li className="then">Then: three questions</li>
           </ol>
           <div className="row">
             <button className="btn quiet" onClick={onNext}>
@@ -823,18 +823,17 @@ function Intro({ view, beat, onSkip, onNext }: { view: View; beat: number; onSki
   );
 }
 
-// Inside Marlowe Manor: everyone picks a detective and answers three questions.
+// Inside Marlowe Manor: everyone answers three questions, with the portrait they joined with.
 function Lobby({ view, busy, onStart }: { view: View; busy: boolean; onStart: () => void }) {
-  const waiting = view.players.filter((p) => !p.picked || !p.answered);
+  const waiting = view.players.filter((p) => !p.answered);
   const ready = view.players.length >= 3 && waiting.length === 0;
   return (
     <div className="lobby-grid">
       <div>
-        <span className="eyebrow">Pick your detective on your phone</span>
         <span className="eyebrow">Detectives ({view.players.length})</span>
         <div className="avatars">
           {view.players.map((p) => (
-            <Avatar key={p.id} view={view} player={p} size="md" extra={p.picked && p.answered ? "done" : "waiting"} />
+            <Avatar key={p.id} view={view} player={p} size="md" extra={p.answered ? "done" : "waiting"} />
           ))}
         </div>
       </div>
