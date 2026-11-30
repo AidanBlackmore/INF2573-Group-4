@@ -7,8 +7,8 @@
 // a handwriting font. When the host taps "Start the night", the book shuts, slides to the middle and
 // is sealed with wax, and then the roles go out.
 //
-// The look follows a storybook: red leather boards with brass corners, aged parchment pages inside
-// a printed floral border, a headpiece over the title. It's a fixed 1000 × 600 scene scaled to fit,
+// The boards are red leather with brass corners and a gilt-stamped cover; the pages are aged
+// parchment inside a printed floral border. It's a fixed 1000 × 600 scene scaled to fit,
 // with real 3D: page blocks and board covers with thickness, a front cover that swings on the spine,
 // and loose pages that flip over.
 
@@ -281,11 +281,12 @@ export function GuestBook({ entries, total, waiting, closing, canStart, busy, on
                 <i className="gb-blk fore" />
                 <div className="gb-pages">
                   <div className="gb-tex" />
+                  <div className="gb-age" />
                   <div className="gb-orn" />
                   <div className="gb-spine" />
                   <div className="gb-reg">
                     <div className="gb-reg-head">
-                      <span>Guest</span>
+                      <span />
                       <span>Signature</span>
                       <span>Arrived</span>
                     </div>
@@ -323,7 +324,6 @@ export function GuestBook({ entries, total, waiting, closing, canStart, busy, on
                       ))}
                     </div>
                   </div>
-                  <span className="gb-pnum">— ii —</span>
                 </div>
               </div>
               <div className="gb-leaf">
@@ -336,25 +336,21 @@ export function GuestBook({ entries, total, waiting, closing, canStart, busy, on
                 <div className="gb-face front">
                   <div className="gb-pages">
                     <div className="gb-tex" />
+                    <div className="gb-age" />
                     <div className="gb-orn" />
                     <div className="gb-spine" />
                     <div className="gb-title" ref={title}>
-                      <Flourish className="gb-head" />
-                      <span className="k">Marlowe Manor</span>
+                      <span className="k">MARLOWE MANOR</span>
                       <div className="h">Visitors&apos; Book</div>
-                      <div className="d">Lord Fenwick&apos;s birthday dinner</div>
-                      <Flourish className="gb-tail" />
-                      <div className="gb-kindly">Kindly sign upon arrival</div>
-                      <div className="gb-colophon">
-                        <span>First guest · 1874</span>
-                        <span>This volume · 1891</span>
-                        <i />
-                        <em>Whoso signeth here is a guest of this house, and shall be known by what he leaves behind.</em>
+                      <div className="rule" />
+                      <div className="d">
+                        Lord Fenwick&apos;s birthday dinner
+                        <br />
+                        Saturday, the 14th of November, 1891
                       </div>
+                      <div className="gb-kindly">Kindly sign upon arrival</div>
+                      <span className="num">— 1 —</span>
                     </div>
-                  </div>
-                  <div className="gb-tab" aria-hidden>
-                    <QuillMark />
                   </div>
                 </div>
                 <div className="gb-face back">
@@ -449,7 +445,7 @@ function Cover() {
   );
 }
 
-// A printer's ornament: scrolls either side of a flower, for the title page and the cover.
+// A printer's ornament: scrolls either side of a flower, for the cover.
 function Flourish({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 240 40" aria-hidden="true">
@@ -467,16 +463,6 @@ function Flourish({ className }: { className?: string }) {
         <circle cx="14" cy="20" r="2" />
         <circle cx="226" cy="20" r="2" />
       </g>
-    </svg>
-  );
-}
-
-// The quill on the bookmark tab.
-function QuillMark() {
-  return (
-    <svg viewBox="0 0 40 40" aria-hidden="true">
-      <path d="M8 34 C 14 24, 22 14, 34 4 C 30 14, 26 18, 20 24 C 24 22, 27 20, 30 18 C 24 26, 16 30, 8 34 Z" fill="#f3ead8" stroke="#2a2a36" strokeWidth="1.6" />
-      <path d="M8 34 L 26 14" stroke="#2a2a36" strokeWidth="1.2" />
     </svg>
   );
 }
