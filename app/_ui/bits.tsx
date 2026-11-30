@@ -28,22 +28,17 @@ type AvatarProps = {
   color?: string;
 };
 
-// A player's portrait: ink frame, the picture, a name band in the player's colour. The picture is the
-// one drawn when they joined (portrait_url), all game long; the six stock detectives (/figma/av-N.jpg)
-// only stand in when there's no drawing, or when `portrait` asks for one (the practice round's suspects).
+// Detective portrait: ink frame, the picture, a name band in the player's colour.
 // Ghosts get a faded portrait and a red X, stamped on as they die (the stamp
 // animation starts at the moment of death, so later redraws show it already landed).
-// The picture for a player: their joining portrait, or a stock detective if they have none.
-export const picOf = (p: { portrait_url?: string | null; portrait?: number | null } | undefined) => p?.portrait_url ?? `/figma/av-${p?.portrait ?? 1}.jpg`;
-
 export function Avatar({ view, player, size = "sm", extra = "", label, portrait, color }: AvatarProps) {
   const dead = Boolean(player?.dead);
   const style = { "--pc": color ?? colorOf(view, player?.id), "--st": since(player?.dead_at) } as CSSProperties;
-  const src = portrait ? `/figma/av-${portrait}.jpg` : picOf(player);
+  const pic = portrait ?? player?.portrait ?? 1;
   return (
     <span className={`av ${size}${dead ? " dead" : ""}${extra ? ` ${extra}` : ""}`} style={style}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={src} alt="" />
+      <img src={`/figma/av-${pic}.jpg`} alt="" />
       <b>{label ?? player?.name ?? "…"}</b>
     </span>
   );

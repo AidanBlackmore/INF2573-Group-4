@@ -16,7 +16,7 @@ export function marloweFocus(view: View, id: string): boolean | null {
     case "browse":
       return null;
     case "lobby":
-      return !p.answered;
+      return !(p.picked && p.answered);
     case "roles":
       return !p.ready;
     case "tasks":
@@ -31,7 +31,7 @@ export function marloweFocus(view: View, id: string): boolean | null {
 
 // What the phone is for right now, for the TV's "check your phone" tag.
 export const PHONE_FOR: Partial<Record<string, string>> = {
-  lobby: "answer three questions",
+  lobby: "pick your detective and answer three questions",
   roles: "read your secret role, then tap “Got it”",
   tasks: "open your lock with your partner",
   meeting: "vote, or skip",

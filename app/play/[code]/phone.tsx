@@ -13,7 +13,7 @@ import { ensureSignedIn, errorMessage, supabase } from "@/lib/supabase";
 import { Art, Avatar, KnifeSvg, Ring, Tag, colorOf, since } from "../../_ui/bits";
 import { facePic } from "@/lib/gathering/trapped";
 import { TrappedPhone } from "./trapped";
-import { ManorWelcome, SignBook } from "./practice";
+import { ManorWelcome } from "./practice";
 import { seen } from "@/lib/gathering/onboarding";
 import { marloweFocus } from "@/lib/gathering/focus";
 import { DRAWS, LOOK_MAX, NAME_MAX, hash } from "@/lib/gathering/look";
@@ -102,7 +102,7 @@ function Steps({ step, code }: { step: number; code?: string }) {
   return (
     <div className="ob-head">
       <span className="steps">
-        {[0, 1, 2].map((i) => (
+        {[0, 1, 2, 3].map((i) => (
           <i key={i} className={i === step ? "on" : i < step ? "past" : ""} />
         ))}
       </span>
@@ -677,7 +677,7 @@ function BrowsePhone({ ctx }: { ctx: Ctx }) {
   );
 }
 
-// ---------- inside Marlowe Manor: the intro and practice, sign the guest book, three questions ----------
+// ---------- inside Marlowe Manor: pick a detective, then three questions ----------
 
 function Onboarding({ ctx, now }: { ctx: Ctx; now: () => number }) {
   const { view, run, busy, error } = ctx;
@@ -687,44 +687,70 @@ function Onboarding({ ctx, now }: { ctx: Ctx; now: () => number }) {
   if (!me) return null;
   if (me.answered) {
     return (
-      <div className="p-msg look-up">
-        <div className="look-arrows" aria-hidden>
-          <i />
-          <i />
-          <i />
-        </div>
-        <span className="p-eyebrow">You&apos;re in the guest book</span>
-        <h2>Eyes on the TV</h2>
-        <p className="p-small">Your answers are locked in:</p>
+      <div className="p-msg">
+        <h2>Answers locked in</h2>
         {view.my_answers?.map((a, i) => (
           <p className="p-small" key={i}>
             “{a.a}”
           </p>
         ))}
-        <p className="p-small">When everyone is in the book, the host starts the night.</p>
+        <p className="p-small">Waiting for the game to start.</p>
       </div>
     );
   }
-  // Everyone keeps the portrait drawn when they joined, so there's no detective to pick.
-  if (!welcomed)
-    return (
+  if (!me.picked)
+    return welcomed ? (
+      <WhoAreYou ctx={ctx} />
+    ) : (
       <ManorWelcome
         view={view}
         now={now}
         onDone={() => setWelcomed(true)}
+        onSign={(strokes) => void run("book_sign", { p_strokes: strokes })}
         onSkip={(on) => void run("intro_skip", { p_on: on })}
       />
     );
-  // Then confirm who you are: sign the guest book (book_sign). An older database has no guest book
-  // (view.book is missing), so there's nothing to sign and the TV writes your name in for you.
-  if (view.book && !view.book.order.includes(me.id))
-    return (
-      <>
-        <SignBook view={view} busy={busy} onSign={(strokes) => void run("book_sign", { p_strokes: strokes })} />
-        {error && <div className="err">{error}</div>}
-      </>
-    );
   return <Questions view={view} run={run} busy={busy} error={error} />;
+}
+
+function WhoAreYou({ ctx }: { ctx: Ctx }) {
+  const { view, run, busy, error } = ctx;
+  const me = playerOf(view, view.me)!;
+  const name = me.name ?? "";
+  const owner = (k: number) => view.players.find((o) => o.id !== me.id && o.portrait === k);
+  return (
+    <form className="ob" onSubmit={(e) => { e.preventDefault(); void run("set_identity", { p_name: name, p_portrait: me.portrait }); }}>
+      <Steps step={0} code={view.room.code} />
+      <h2>Who are you tonight?</h2>
+      <p className="p-small">
+        You&apos;re <b>{name}</b> tonight. Pick the detective you&apos;ll play.
+      </p>
+      <span className="p-eyebrow">Pick a detective</span>
+      <div className="picker">
+        {[1, 2, 3, 4, 5, 6].map((k) => {
+          const mine = me.portrait === k, o = owner(k);
+          return (
+            <button
+              key={k}
+              type="button"
+              className={`pick${mine ? " mine" : ""}${o ? " taken" : ""}`}
+              disabled={Boolean(o) || busy}
+              aria-pressed={mine}
+              onClick={() => void run("pick_portrait", { p_portrait: k })}
+            >
+              <Avatar view={view} player={o ?? me} portrait={k} size="sm" label={mine ? name || "You" : (o?.name ?? "Open")} color={mine ? colorOf(view, me.id) : o ? colorOf(view, o.id) : `var(--player-${k})`} />
+              <span className="who">{mine ? "You" : o ? "Taken" : ""}</span>
+            </button>
+          );
+        })}
+      </div>
+      {error && <div className="err">{error}</div>}
+      <div className="spacer" />
+      <button className="p-btn" type="submit" disabled={busy || !me.portrait}>
+        That&apos;s me
+      </button>
+    </form>
+  );
 }
 
 // Three random questions, kept across a refresh. Shuffle swaps one; answers are sent together at "Done".
@@ -773,8 +799,7 @@ function Questions({ view, run, busy, error }: { view: View; run: Ctx["run"]; bu
   };
   return (
     <div className="ob">
-      <Steps step={i} code={view.room.code} />
-      {view.book && <span className="p-eyebrow">Step 2 of 2 · Three questions</span>}
+      <Steps step={i + 1} code={view.room.code} />
       <h2>{QUESTIONS[qs[i]]}</h2>
       <p className="p-small">Only you see this. Your answer becomes a note hidden in the house.</p>
       <div className="answer-note">
@@ -1315,7 +1340,7 @@ function MeetingPhone({ ctx }: { ctx: Ctx }) {
 function HostPanel({ ctx }: { ctx: Ctx }) {
   const { view, run, busy } = ctx;
   const phase = view.room.phase;
-  const allIn = view.players.length >= 3 && view.players.every((p) => p.answered);
+  const allIn = view.players.length >= 3 && view.players.every((p) => p.picked && p.answered);
   const next = (label: string) => (
     <button disabled={busy} onClick={() => void run("host_next", { p_phase: phase })}>
       {label}
