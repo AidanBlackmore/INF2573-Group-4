@@ -269,7 +269,7 @@ The music and narrator are on by default, but browsers don't let a website play 
 - **Safari:** open the site, choose **Safari > Settings for the-gatheringg.vercel.app…**, and set **Auto-Play** to **Allow All Auto-Play**.
 - **Firefox:** click the icon left of the address and set **Autoplay** to **Allow Audio and Video**.
 
-Without it, the TV shows **Click anywhere to start** whenever the browser is refusing sound (normally on the very first screen). One click or key press anywhere on the TV page starts the sound for the rest of the night, and any narration that was due is read then. This matters most in Trapped Below, where nobody touches the TV: before December 2026 nothing asked for that click, so the captain was silent all game.
+Without it, the browser holds sound back until someone clicks or presses a key anywhere on the TV page (for example **We're in**); the TV's top bar says **Sound held by the browser** meanwhile, and any narration that was due is read the moment sound is allowed. Nothing on the TV has to be clicked: Chrome also starts trusting a site that has played sound on earlier visits, and then plays it straight away. In Trapped Below nobody touches the TV, so on a browser that doesn't allow the site yet, the captain is silent until then: set the site to allow sound on the TV laptop once.
 
 The narrator is on and nothing is muted every time the TV page opens; the volume and the music and effects switches are remembered per browser.
 

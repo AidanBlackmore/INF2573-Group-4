@@ -287,7 +287,6 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
         {error && <p className="report">{error}</p>}
         {world === "marlowe" && !introOn && !bookOn && <PhoneCue view={view} />}
         {TIMED.includes(phase) && <Ring left={left} total={view.room.total_secs} big />}
-        <StartSound world={world} />
       </section>
     </div>
   );
@@ -295,26 +294,16 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
 
 // ---------- sound ----------
 
-// Browsers play no sound on a page until someone clicks or presses a key on it (unless the site is
-// allowed to autoplay: README, "Sound on the TV"). In Trapped Below nobody touches the TV, so the
-// captain was never heard. When the browser is refusing sound, ask for one click; it goes as soon as
-// anyone clicks anywhere or presses a key, and every line blocked so far is read then.
-function StartSound({ world }: { world: string }) {
+// Browsers play no sound on a page until it has had a click or key press, unless the site is allowed
+// to play sound (README, "Sound on the TV") or the browser has learnt to trust it. When the browser is
+// holding sound back, the bar says so quietly; nothing has to be clicked, and the narration starts by
+// itself as soon as the browser allows it (the first click or key press anywhere on the page).
+function useSoundBlocked() {
   const s = sound();
-  const blocked = useSyncExternalStore(
+  return useSyncExternalStore(
     (fn) => s.onNarration(fn),
     () => s.needsClick && !s.settings.muted,
     () => false,
-  );
-  if (!blocked) return null;
-  return (
-    <div className={`start-sound ${world}`} role="button" tabIndex={0} aria-label="Click to start the sound">
-      <div className="card">
-        <SpeakerIcon off={false} />
-        <b>Click anywhere to start</b>
-        <span>The browser needs one click on the TV before the narrator and music can play.</span>
-      </div>
-    </div>
   );
 }
 
@@ -330,10 +319,16 @@ function SpeakerIcon({ off }: { off: boolean }) {
 function SoundBar({ onNewRoom }: { onNewRoom: () => void }) {
   const [s, setS] = useState<SoundSettings | null>(null);
   useEffect(() => sound().subscribe(setS), []);
+  const blocked = useSoundBlocked();
   if (!s) return <div className="tv-bar" />;
   const set = (patch: Partial<SoundSettings>) => sound().set(patch);
   return (
     <div className="tv-bar" role="group" aria-label="Sound">
+      {blocked && (
+        <span className="sound-held" role="status" title="This browser plays sound only once the site is allowed to (site settings: Sound, Allow) or the page has been clicked.">
+          Sound held by the browser
+        </span>
+      )}
       <button className="tool" aria-pressed={s.narrator} onClick={() => set({ narrator: !s.narrator })}>
         {s.narrator ? "Narrator on" : "Narrator off"}
       </button>

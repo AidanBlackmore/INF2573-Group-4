@@ -210,10 +210,10 @@ export class Sound {
     ctx?.resume().then(() => ctx.state === "running" && this.allowed(), () => {});
   }
 
-  // Whether the browser is refusing sound until someone clicks or presses a key on the TV page. The
-  // TV then asks for one click (StartSound in app/host/tv.tsx). Browsers allow sound on a page only
-  // after a click or key press there (unless the site is allowed to autoplay), and in Trapped Below
-  // nobody touches the TV, so without that click the captain was never heard.
+  // Whether the browser is holding sound back: browsers play nothing on a page until it has had a
+  // click or key press, unless the site is allowed to play sound or the browser has learnt to trust
+  // it. The TV bar says so quietly (useSoundBlocked in app/host/tv.tsx); every line blocked so far
+  // is read as soon as sound is allowed.
   needsClick = false;
   private gate(on: boolean) {
     if (this.needsClick === on) return;
