@@ -11,10 +11,10 @@ import {
 } from "@/lib/gathering/game";
 import { sound, type SoundSettings, type Track } from "@/lib/gathering/sound";
 import { ensureSignedIn, errorMessage, supabase } from "@/lib/supabase";
-import { Art, Avatar, KnifeSvg, Line, Ring, Tag, ageOf, colorOf, since, useNarratedStep } from "../_ui/bits";
+import { Art, Avatar, KnifeSvg, Line, Ring, Tag, ageOf, colorOf, picOf, since, useNarratedStep } from "../_ui/bits";
 import { HousePlan } from "../_ui/house";
-import { INTRO, introAt, remember, seen } from "@/lib/gathering/onboarding";
-import { GuestBook } from "./guestbook";
+import { BOOK_CLOSE_MS, ENTER_MS, INTRO, introAt, remember, seen } from "@/lib/gathering/onboarding";
+import { GuestBook, type BookEntry } from "./guestbook";
 import { PHONE_FOR, marloweFocus } from "@/lib/gathering/focus";
 import { Weather, type WeatherHandle } from "../_ui/weather";
 import { TbBackdrop, TrappedTv, useTrappedTv } from "./trapped";
@@ -159,29 +159,21 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
   // Stepping into a story: a flash and the title (1.8 s), then the manor fades up from black.
   const [, redraw] = useState(0);
   const entered = phase === "lobby" ? ageOf(view.room.phase_at) : Infinity;
-  // Then the guest book (guestbook.tsx): everyone signs on their phone, the quill writes them all in
-  // and the TV shuts the book (book_done). Then the intro (lib/gathering/onboarding.ts): four short
-  // beats on what's going on, timed from when the book shut, so the phones know when it ends. Once
-  // per room on this TV. Everyone tapping Skip on their phone skips it (rooms.mskip).
-  // "Next" jumps ahead on this TV only: `jump` is how far ahead of the clock the TV has got.
-  const bookDone = view.book?.done_at ?? null;
-  const bookLen = bookDone ? new Date(bookDone).getTime() - new Date(view.room.phase_at).getTime() : 10 * 60 * 1000;
+  // Then the intro (lib/gathering/onboarding.ts): four short beats on what's going on, on a timetable
+  // from entering the story, so the phones know when it ends. Once per room on this TV. Everyone
+  // tapping Skip on their phone skips it (rooms.mskip). "Next" jumps ahead on this TV only: `jump` is
+  // how far ahead of the clock the TV has got. After the intro, the guest book (guestbook.tsx) is the
+  // lobby: each player's signature is written in once they've signed and answered on their phone.
   const [jump, setJump] = useState({ at: "", ms: 0 });
   const ahead = jump.at === view.room.phase_at ? jump.ms : 0;
   const clock = entered + ahead;
-  const bookOn = phase === "lobby" && !bookDone && seen("book", view.room.id) === null;
-  const clockIntro = introAt(clock - bookLen);
+  const clockIntro = introAt(clock - ENTER_MS);
   // The beat on screen follows the clock but waits for the narrator to finish its line.
-  const introStep = useNarratedStep(INTRO_IDS, phase === "lobby" && !bookOn ? (clockIntro.done ? INTRO.length : clockIntro.beat) : 0);
+  const introStep = useNarratedStep(INTRO_IDS, phase === "lobby" ? (clockIntro.done ? INTRO.length : clockIntro.beat) : 0);
   const intro = { ...clockIntro, beat: Math.min(introStep, INTRO.length - 1), done: introStep >= INTRO.length };
   const [, setIntroSkip] = useState(0);
-  const allSkipped = (view.mskip ?? []).length >= view.players.length;
-  const introOn = phase === "lobby" && !bookOn && !intro.done && !allSkipped && seen("intro", view.room.id) === null;
-  const skipBook = () => {
-    sound().stop();
-    remember("book", view.room.id, "skipped");
-    void run("book_done");
-  };
+  const allSkipped = view.mskip !== undefined && view.mskip.length >= view.players.length;
+  const introOn = phase === "lobby" && !intro.done && !allSkipped && seen("intro", view.room.id) === null;
   const skipIntro = () => {
     sound().stop();
     remember("intro", view.room.id, "skipped");
@@ -201,19 +193,49 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
     setJump({ at: view.room.phase_at, ms: ahead + Math.ceil(left) + 30 });
   };
   useEffect(() => {
-    if (phase !== "lobby") return;
+    if (phase !== "lobby" && phase !== "roles") return;
     const at = new Date(view.room.phase_at).getTime() - ahead;
-    let t = bookLen;
-    const marks = [1800, 3300, t, ...INTRO.map((b) => (t += b.secs * 1000))];
+    let t = ENTER_MS;
+    const marks = phase === "roles" ? [BOOK_CLOSE_MS] : [1800, t, ...INTRO.map((b) => (t += b.secs * 1000))];
     const timers = marks.map((ms) => setTimeout(() => redraw((n) => n + 1), Math.max(0, at + ms - Date.now())));
     return () => timers.forEach(clearTimeout);
-  }, [phase, view.room.phase_at, bookLen, ahead]);
-  useEffect(() => {
-    if (phase === "lobby" && !bookOn && clock >= bookLen && seen("book", view.room.id) === null) remember("book", view.room.id, "watched");
-  });
+  }, [phase, view.room.phase_at, ahead]);
   useEffect(() => {
     if (phase === "lobby" && intro.done && seen("intro", view.room.id) === null) remember("intro", view.room.id, "watched");
   });
+
+  // Who is in the guest book, in the order they finished (signed, if the database has signatures, and
+  // answered). Kept here so the book still has everyone when "Start the night" moves the game on to
+  // the roles and the book shuts (the view only carries the book in the lobby).
+  const [book, setBook] = useState<{ room: string; entries: BookEntry[]; fresh: boolean; closeFor: string | null }>({ room: "", entries: [], fresh: false, closeFor: null });
+  if (world === "marlowe" && phase === "lobby") {
+    const signed = view.book?.signed ?? {};
+    const fin = view.players.filter((p) => p.joined && p.answered && (!view.book || view.book.order.includes(p.id)));
+    const prev = book.room === view.room.id ? book.entries : [];
+    const entries: BookEntry[] = [
+      ...prev.filter((e) => fin.some((p) => p.id === e.id)),
+      ...fin.filter((p) => !prev.some((e) => e.id === p.id)).map((p) => ({ id: p.id, name: p.name ?? "Guest", pic: picOf(p), strokes: signed[p.id] ?? null })),
+    ];
+    const key = (l: BookEntry[]) => l.map((e) => `${e.id}:${e.strokes ? 1 : 0}`).join();
+    if (book.room !== view.room.id || !book.fresh || key(entries) !== key(book.entries)) setBook({ room: view.room.id, entries, fresh: true, closeFor: null });
+  } else if (phase === "roles" && book.fresh && book.room === view.room.id) {
+    // "Start the night": the book shuts on these roles (not on a later "Play again").
+    setBook({ ...book, fresh: false, closeFor: view.room.phase_at });
+  }
+  const closing = phase === "roles" && book.closeFor === view.room.phase_at && ageOf(view.room.phase_at) < BOOK_CLOSE_MS;
+  const waiting = view.players.filter((p) => p.joined && !book.entries.some((e) => e.id === p.id));
+  const bookScreen = (
+    <GuestBook
+      key="book"
+      entries={book.entries}
+      total={view.players.filter((p) => p.joined).length}
+      waiting={waiting.map((p) => p.name ?? "someone")}
+      closing={closing}
+      canStart={view.players.length >= 3 && view.players.every((p) => p.answered)}
+      busy={busy}
+      onStart={() => run("start_game")}
+    />
+  );
 
   // A line that appears inside a screen that changes by itself (Trapped Below's briefing cards, the
   // intro's beats) is read straight away, not at the next reload of the game (up to 4 s later, which
@@ -235,7 +257,7 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
 
   // The narrator reads this screen's lines once.
   useLayoutEffect(() => {
-    const ids = phase === "lobby" && !introOn && !bookOn ? [] : [...new Set([...(tv.current?.querySelectorAll<HTMLElement>("[data-line]") ?? [])].map((el) => el.dataset.line!))];
+    const ids = [...new Set([...(tv.current?.querySelectorAll<HTMLElement>("[data-line]") ?? [])].map((el) => el.dataset.line!))];
     sound().narrate(`${phase}:${round}:${ids.join("|")}`, ids);
   });
 
@@ -246,15 +268,8 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
     tb_hands: deepScreen, tb_talk: deepScreen, tb_vote: deepScreen, tb_verdict: deepScreen, tb_end: deepScreen,
     join: () => <Join view={view} busy={busy} onGo={() => run("we_are_in")} />,
     browse: () => <Browse view={view} busy={busy} onGo={go} onEnter={() => run("enter_story")} />,
-    lobby: () =>
-      bookOn ? (
-        <GuestBook view={view} onSkip={skipBook} onDone={() => void run("book_done")} />
-      ) : introOn ? (
-        <Intro view={view} beat={intro.beat} onSkip={skipIntro} onNext={nextBeat} />
-      ) : (
-        <Lobby view={view} busy={busy} onStart={() => run("start_game")} />
-      ),
-    roles: () => <Roles view={view} />,
+    lobby: () => (introOn ? <Intro view={view} beat={intro.beat} onSkip={skipIntro} onNext={nextBeat} /> : bookScreen),
+    roles: () => (closing ? bookScreen : <Roles view={view} />),
     tasks: () => <Tasks view={view} busy={busy} onNext={next} />,
     quiet: () => <Quiet view={view} busy={busy} onNext={next} />,
     discuss: () => <Discuss view={view} busy={busy} onNext={next} />,
@@ -285,7 +300,7 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
           </div>
         )}
         {error && <p className="report">{error}</p>}
-        {world === "marlowe" && !introOn && !bookOn && <PhoneCue view={view} />}
+        {world === "marlowe" && !introOn && !closing && <PhoneCue view={view} />}
         {TIMED.includes(phase) && <Ring left={left} total={view.room.total_secs} big />}
       </section>
     </div>
@@ -820,38 +835,6 @@ function Intro({ view, beat, onSkip, onNext }: { view: View; beat: number; onSki
       </div>
       </div>
     </>
-  );
-}
-
-// Inside Marlowe Manor: everyone answers three questions, with the portrait they joined with.
-function Lobby({ view, busy, onStart }: { view: View; busy: boolean; onStart: () => void }) {
-  const waiting = view.players.filter((p) => !p.answered);
-  const ready = view.players.length >= 3 && waiting.length === 0;
-  return (
-    <div className="lobby-grid">
-      <div>
-        <span className="eyebrow">Detectives ({view.players.length})</span>
-        <div className="avatars">
-          {view.players.map((p) => (
-            <Avatar key={p.id} view={view} player={p} size="md" extra={p.answered ? "done" : "waiting"} />
-          ))}
-        </div>
-      </div>
-      <div className="panel">
-        <span className="tone">Murder mystery · 3–6 players · 20–30 min</span>
-        <span className="t">{TITLE}</span>
-        <p>Lord Fenwick invites you to his birthday dinner at Marlowe Manor. He likes to know his guests, so he has three questions for you.</p>
-        <span className="tone ink">What to do</span>
-        <p>Answer three questions on your phone. Your answers get hidden around the house, and one of you will be the murderer.</p>
-        <p className="hint">First time here? Your phone has a short practice round first. Played before? Skip it.</p>
-        <div className="row">
-          <button className="btn" disabled={!ready || busy} onClick={onStart}>
-            Start the night
-          </button>
-          {waiting.length > 0 && <span className="hint">Waiting for {names(waiting.map((p) => p.name ?? "someone"))}.</span>}
-        </div>
-      </div>
-    </div>
   );
 }
 

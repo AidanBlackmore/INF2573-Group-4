@@ -1,13 +1,13 @@
 "use client";
 
-// Marlowe Manor's onboarding on the phone, before the player answers their questions:
-// 1. Everyone signs the guest book on their phone (book_sign). While the TV writes the signatures in
-//    and plays the intro ("what's going on"), the phone says "Eyes on the TV" and offers Skip
-//    (intro_skip: the intro skips once everyone has tapped it).
+// Marlowe Manor's onboarding on the phone (the order is in lib/gathering/onboarding.ts):
+// 1. While the TV plays the intro ("what's going on"), the phone says "Eyes on the TV" and offers
+//    Skip (intro_skip: the intro skips once everyone has tapped it).
 // 2. "Have you played before?" Yes skips ahead; no starts the practice round.
 // 3. The practice round: one hour of the night, step by step, on mock screens that look like
 //    the real ones. A spotlight picks out each part and a speech box says what to do there.
-// Apart from the signature and Skip, nothing here talks to the database (see lib/gathering/onboarding.ts).
+// Then, in phone.tsx, the player signs the guest book (SignBook, below) and answers three questions.
+// Apart from Skip and the signature, nothing here talks to the database.
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -17,10 +17,9 @@ import { INTRO_MS, introAt, introStart, remember, seen } from "@/lib/gathering/o
 import { track } from "@/lib/analytics";
 import { Art, Avatar } from "../../_ui/bits";
 
-export function ManorWelcome({ view, now, onDone, onSign, onSkip }: { view: View; now: () => number; onDone: () => void; onSign?: (strokes: number[][][]) => void; onSkip?: (on: boolean) => void }) {
+export function ManorWelcome({ view, now, onDone, onSkip }: { view: View; now: () => number; onDone: () => void; onSkip?: (on: boolean) => void }) {
   const roomId = view.room.id;
-  const book = view.book;
-  // The guest book and then the intro play on the TV first (lib/gathering/onboarding.ts).
+  // The intro plays on the TV first, as soon as the story is entered (lib/gathering/onboarding.ts).
   const at = introStart(view);
   const [stage, setStage] = useState<"intro" | "ask" | "practice">(() =>
     seen("intro", roomId) !== null || now() - at >= INTRO_MS ? "ask" : "intro",
@@ -46,33 +45,12 @@ export function ManorWelcome({ view, now, onDone, onSign, onSkip }: { view: View
 
   // The TV can jump ahead (Next, Skip), and the phone can't tell, so it doesn't claim which part is
   // showing: it carries on by itself when the intro would end, or when the player taps Continue.
-  // First, everyone signs the guest book on their phone.
-  if (stage === "intro" && book && view.me && !book.order.includes(view.me) && !book.done_at) {
-    return <SignBook onSign={(st) => onSign?.(st)} />;
-  }
-  if (stage === "intro" && book && !book.done_at) {
-    const waiting = view.players.filter((p) => p.joined && !book.order.includes(p.id));
-    return (
-      <div className="p-msg look-up">
-        <div className="look-arrows" aria-hidden>
-          <i />
-          <i />
-          <i />
-        </div>
-        <span className="p-eyebrow">The guest book</span>
-        <h2>Eyes on the TV</h2>
-        <p className="p-small">Signed. Once everyone has signed, the quill writes you all into Lord Fenwick&apos;s book.</p>
-        <p className="p-small">{waiting.length ? `Waiting for ${waiting.map((p) => p.name).join(", ")} to sign.` : "Everyone has signed."}</p>
-      </div>
-    );
-  }
-
   const mskip = view.mskip ?? [];
   if (stage === "intro" && mskip.length >= view.players.length) setStage("ask");
   if (stage === "intro") {
-    // Progress through the whole thing: the guest book, then the intro.
-    const lead = at - new Date(view.room.phase_at).getTime();
-    const done = Math.min(1, Math.max(0, (ms + lead) / (lead + INTRO_MS)));
+    const done = Math.min(1, Math.max(0, ms / INTRO_MS));
+    // An older database has no intro_skip (view.mskip is missing): Continue is the way on.
+    const canSkip = view.mskip !== undefined;
     return (
       <div className="p-msg look-up">
         <div className="look-arrows" aria-hidden>
@@ -80,15 +58,13 @@ export function ManorWelcome({ view, now, onDone, onSign, onSkip }: { view: View
           <i />
           <i />
         </div>
-        <span className="p-eyebrow">{ms < 0 ? "The guest book" : "How tonight works"}</span>
+        <span className="p-eyebrow">How tonight works</span>
         <h2>Eyes on the TV</h2>
-        <p className="p-small">
-          {ms < 0 ? "Your name is going into Lord Fenwick's visitors' book." : "The TV is telling the story."} Your phone carries on by itself when it&apos;s done.
-        </p>
+        <p className="p-small">The TV is telling the story. Your phone carries on by itself when it&apos;s done.</p>
         <div className="intro-bar" aria-hidden>
           <i style={{ width: `${Math.round(done * 100)}%` }} />
         </div>
-        {view.me && mskip.includes(view.me) ? (
+        {!canSkip ? null : view.me && mskip.includes(view.me) ? (
           <>
             <p className="p-small">
               Waiting for everyone else to skip ({mskip.length} of {view.players.length}).
@@ -102,6 +78,15 @@ export function ManorWelcome({ view, now, onDone, onSign, onSkip }: { view: View
             Skip: we know how to play
           </button>
         )}
+        <button
+          className="p-link"
+          onClick={() => {
+            remember("intro", roomId, "skipped");
+            setStage("ask");
+          }}
+        >
+          Done on the TV? Continue
+        </button>
       </div>
     );
   }
@@ -148,9 +133,11 @@ export function ManorWelcome({ view, now, onDone, onSign, onSkip }: { view: View
 }
 
 // ---------- signing the guest book ----------
-// A pad to sign with a finger. Points are kept as fractions of the pad (0 to 1), so the TV can draw
-// the signature at any size.
-function SignBook({ onSign }: { onSign: (strokes: number[][][]) => void }) {
+// Confirming who you are: your portrait and name, and a pad to sign with a finger. Points are kept as
+// fractions of the pad (0 to 1), so the TV can draw the signature at any size. The TV writes it into
+// the guest book once you've answered your three questions.
+export function SignBook({ view, busy, onSign }: { view: View; busy?: boolean; onSign: (strokes: number[][][]) => void }) {
+  const me = view.players.find((p) => p.id === view.me);
   const pad = useRef<HTMLCanvasElement>(null);
   const strokes = useRef<number[][][]>([]);
   const [count, setCount] = useState(0);
@@ -175,9 +162,18 @@ function SignBook({ onSign }: { onSign: (strokes: number[][][]) => void }) {
   };
   return (
     <div className="sign-book">
-      <span className="p-eyebrow">The guest book</span>
+      <span className="p-eyebrow">Step 1 of 2 · Who are you?</span>
+      {me && (
+        <div className="sign-me">
+          <Avatar view={view} player={me} size="sm" />
+          <span>
+            <b>{me.name}</b>
+            <small>Is this you? Sign to confirm.</small>
+          </span>
+        </div>
+      )}
       <h2>Sign Lord Fenwick&apos;s visitors&apos; book</h2>
-      <p className="p-small">Write your name with your finger. It goes into the book on the TV.</p>
+      <p className="p-small">Write your name with your finger. After your three questions, it goes into the book on the TV.</p>
       <div className="sign-pad">
         <canvas
           ref={pad}
@@ -214,7 +210,7 @@ function SignBook({ onSign }: { onSign: (strokes: number[][][]) => void }) {
         >
           Clear
         </button>
-        <button className="p-btn" disabled={!count} onClick={() => onSign(strokes.current.map((st) => st.filter((_, i) => i % 2 === 0 || i === st.length - 1)))}>
+        <button className="p-btn" disabled={!count || busy} onClick={() => onSign(strokes.current.map((st) => st.filter((_, i) => i % 2 === 0 || i === st.length - 1)))}>
           Sign
         </button>
       </div>

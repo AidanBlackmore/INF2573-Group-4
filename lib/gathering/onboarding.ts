@@ -1,33 +1,26 @@
 // Marlowe Manor's onboarding, in order:
-// 1. The guest book on the TV (app/host/guestbook.tsx): it opens, each guest's name is written in
-//    with a quill in a handwriting font, then the book shuts and is sealed. Phones say "Eyes on the TV".
-// 2. A short intro on the TV ("what's going on").
-// 3. A practice round on each phone for players who haven't played before. It runs on the phone
-//    only, before the player answers their questions, so "Start the night"
-//    (which waits for everyone's answers) also waits for anyone still practising.
+// 1. A short intro on the TV ("what's going on"), as soon as the story is entered. Phones say
+//    "Eyes on the TV"; everyone tapping Skip on their phone skips it (intro_skip, rooms.mskip).
+// 2. A practice round on each phone for players who haven't played before (practice.tsx).
+// 3. Each player confirms who they are by signing Lord Fenwick's visitors' book on their phone
+//    (book_sign), then answers three questions. As each player finishes, the TV's quill writes their
+//    signature into the open guest book (app/host/guestbook.tsx).
+// 4. When the host taps "Start the night", the book shuts and is sealed on the TV, then the roles.
 //
-// None of this touches the database. The book and the intro run on a fixed timetable from the
-// moment the story was entered (rooms.phase_at) and the number of guests, so the TV and every
-// phone agree on when each part ends without talking to each other.
+// The intro runs on a fixed timetable from the moment the story was entered (rooms.phase_at), so
+// the TV and every phone agree on when it ends without talking to each other. Before the database
+// has book_sign (an older migration), nobody signs and the TV writes each name in a handwriting font.
 
-// The guest book's timetable, from entering the story: the manor fades up (BOOK_OPEN_AT), the book
-// opens and its pages flutter past, each name takes BOOK_NAME_MS, then it shuts and is sealed.
-export const BOOK_OPEN_AT = 3600;
-export const BOOK_FIRST_NAME_AT = 6600;
-export const BOOK_NAME_MS = 2900;
-export const BOOK_SHUT_MS = 7400;
-export const bookMs = (guests: number) => BOOK_FIRST_NAME_AT + guests * BOOK_NAME_MS + BOOK_SHUT_MS;
+// The TV's flash and title on entering the story, before the intro starts.
+export const ENTER_MS = 3300;
+// The book shutting and being sealed on the TV after "Start the night", before the roles.
+export const BOOK_CLOSE_MS = 7200;
 
-type Timed = { room: { phase_at: string }; players: { joined: boolean }[] };
-export const guestsOf = (view: Timed) => view.players.filter((p) => p.joined).length;
+type Timed = { room: { phase_at: string } };
 
 // When the intro starts (ms since the epoch, server clock).
 export function introStart(view: Timed): number {
-  // Everyone signs the guest book on their phone; the intro starts when the TV has written them all
-  // in and shut the book (book_done). Outside the lobby there's no book: it's long over.
-  const book = (view as Timed & { book?: { done_at: string | null } | null }).book;
-  if (!book) return new Date(view.room.phase_at).getTime() - INTRO_MS;
-  return book.done_at ? new Date(book.done_at).getTime() : Number.POSITIVE_INFINITY;
+  return new Date(view.room.phase_at).getTime() + ENTER_MS;
 }
 
 export type IntroBeat = { id: string; eyebrow: string; title: string; text: string; art: string; secs: number };

@@ -13,7 +13,7 @@ import { ensureSignedIn, errorMessage, supabase } from "@/lib/supabase";
 import { Art, Avatar, KnifeSvg, Ring, Tag, colorOf, since } from "../../_ui/bits";
 import { facePic } from "@/lib/gathering/trapped";
 import { TrappedPhone } from "./trapped";
-import { ManorWelcome } from "./practice";
+import { ManorWelcome, SignBook } from "./practice";
 import { seen } from "@/lib/gathering/onboarding";
 import { marloweFocus } from "@/lib/gathering/focus";
 import { DRAWS, LOOK_MAX, NAME_MAX, hash } from "@/lib/gathering/look";
@@ -677,7 +677,7 @@ function BrowsePhone({ ctx }: { ctx: Ctx }) {
   );
 }
 
-// ---------- inside Marlowe Manor: the intro and practice, then three questions ----------
+// ---------- inside Marlowe Manor: the intro and practice, sign the guest book, three questions ----------
 
 function Onboarding({ ctx, now }: { ctx: Ctx; now: () => number }) {
   const { view, run, busy, error } = ctx;
@@ -687,14 +687,21 @@ function Onboarding({ ctx, now }: { ctx: Ctx; now: () => number }) {
   if (!me) return null;
   if (me.answered) {
     return (
-      <div className="p-msg">
-        <h2>Answers locked in</h2>
+      <div className="p-msg look-up">
+        <div className="look-arrows" aria-hidden>
+          <i />
+          <i />
+          <i />
+        </div>
+        <span className="p-eyebrow">You&apos;re in the guest book</span>
+        <h2>Eyes on the TV</h2>
+        <p className="p-small">Your answers are locked in:</p>
         {view.my_answers?.map((a, i) => (
           <p className="p-small" key={i}>
             “{a.a}”
           </p>
         ))}
-        <p className="p-small">Waiting for the game to start.</p>
+        <p className="p-small">When everyone is in the book, the host starts the night.</p>
       </div>
     );
   }
@@ -705,9 +712,17 @@ function Onboarding({ ctx, now }: { ctx: Ctx; now: () => number }) {
         view={view}
         now={now}
         onDone={() => setWelcomed(true)}
-        onSign={(strokes) => void run("book_sign", { p_strokes: strokes })}
         onSkip={(on) => void run("intro_skip", { p_on: on })}
       />
+    );
+  // Then confirm who you are: sign the guest book (book_sign). An older database has no guest book
+  // (view.book is missing), so there's nothing to sign and the TV writes your name in for you.
+  if (view.book && !view.book.order.includes(me.id))
+    return (
+      <>
+        <SignBook view={view} busy={busy} onSign={(strokes) => void run("book_sign", { p_strokes: strokes })} />
+        {error && <div className="err">{error}</div>}
+      </>
     );
   return <Questions view={view} run={run} busy={busy} error={error} />;
 }
@@ -759,6 +774,7 @@ function Questions({ view, run, busy, error }: { view: View; run: Ctx["run"]; bu
   return (
     <div className="ob">
       <Steps step={i} code={view.room.code} />
+      {view.book && <span className="p-eyebrow">Step 2 of 2 · Three questions</span>}
       <h2>{QUESTIONS[qs[i]]}</h2>
       <p className="p-small">Only you see this. Your answer becomes a note hidden in the house.</p>
       <div className="answer-note">
