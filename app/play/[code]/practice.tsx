@@ -1,6 +1,6 @@
 "use client";
 
-// Marlowe Manor's onboarding on the phone, before the player picks a detective:
+// Marlowe Manor's onboarding on the phone, before the player answers their questions:
 // 1. Everyone signs the guest book on their phone (book_sign). While the TV writes the signatures in
 //    and plays the intro ("what's going on"), the phone says "Eyes on the TV" and offers Skip
 //    (intro_skip: the intro skips once everyone has tapped it).

@@ -3,7 +3,7 @@
 //    with a quill in a handwriting font, then the book shuts and is sealed. Phones say "Eyes on the TV".
 // 2. A short intro on the TV ("what's going on").
 // 3. A practice round on each phone for players who haven't played before. It runs on the phone
-//    only, before the player picks a detective and answers their questions, so "Start the night"
+//    only, before the player answers their questions, so "Start the night"
 //    (which waits for everyone's answers) also waits for anyone still practising.
 //
 // None of this touches the database. The book and the intro run on a fixed timetable from the

@@ -1,7 +1,7 @@
 "use client";
 
 import { QRCodeSVG } from "qrcode.react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { secondsSince, storyProps, track, winnerOf } from "@/lib/analytics";
 import {
   BEATS, LOCK_NAME, MEET_PROMPTS, PLAN, STORIES, TITLE, WIRE_HEX, chapterOf, names, noteText, roomName, type RoomKey, type Sky,
@@ -287,12 +287,36 @@ function Tv({ view, reload, now, onNewRoom, feedbackUrl }: TvProps) {
         {error && <p className="report">{error}</p>}
         {world === "marlowe" && !introOn && !bookOn && <PhoneCue view={view} />}
         {TIMED.includes(phase) && <Ring left={left} total={view.room.total_secs} big />}
+        <StartSound world={world} />
       </section>
     </div>
   );
 }
 
 // ---------- sound ----------
+
+// Browsers play no sound on a page until someone clicks or presses a key on it (unless the site is
+// allowed to autoplay: README, "Sound on the TV"). In Trapped Below nobody touches the TV, so the
+// captain was never heard. When the browser is refusing sound, ask for one click; it goes as soon as
+// anyone clicks anywhere or presses a key, and every line blocked so far is read then.
+function StartSound({ world }: { world: string }) {
+  const s = sound();
+  const blocked = useSyncExternalStore(
+    (fn) => s.onNarration(fn),
+    () => s.needsClick && !s.settings.muted,
+    () => false,
+  );
+  if (!blocked) return null;
+  return (
+    <div className={`start-sound ${world}`} role="button" tabIndex={0} aria-label="Click to start the sound">
+      <div className="card">
+        <SpeakerIcon off={false} />
+        <b>Click anywhere to start</b>
+        <span>The browser needs one click on the TV before the narrator and music can play.</span>
+      </div>
+    </div>
+  );
+}
 
 function SpeakerIcon({ off }: { off: boolean }) {
   return (
@@ -798,7 +822,7 @@ function Intro({ view, beat, onSkip, onNext }: { view: View; beat: number; onSki
             {INTRO.map((x, i) => (
               <li key={x.id} className={i < beat ? "done" : i === beat ? "cur" : ""} title={x.title} />
             ))}
-            <li className="then">Then: pick your detective</li>
+            <li className="then">Then: three questions</li>
           </ol>
           <div className="row">
             <button className="btn quiet" onClick={onNext}>
@@ -823,18 +847,17 @@ function Intro({ view, beat, onSkip, onNext }: { view: View; beat: number; onSki
   );
 }
 
-// Inside Marlowe Manor: everyone picks a detective and answers three questions.
+// Inside Marlowe Manor: everyone answers three questions, with the portrait they joined with.
 function Lobby({ view, busy, onStart }: { view: View; busy: boolean; onStart: () => void }) {
-  const waiting = view.players.filter((p) => !p.picked || !p.answered);
+  const waiting = view.players.filter((p) => !p.answered);
   const ready = view.players.length >= 3 && waiting.length === 0;
   return (
     <div className="lobby-grid">
       <div>
-        <span className="eyebrow">Pick your detective on your phone</span>
         <span className="eyebrow">Detectives ({view.players.length})</span>
         <div className="avatars">
           {view.players.map((p) => (
-            <Avatar key={p.id} view={view} player={p} size="md" extra={p.picked && p.answered ? "done" : "waiting"} />
+            <Avatar key={p.id} view={view} player={p} size="md" extra={p.answered ? "done" : "waiting"} />
           ))}
         </div>
       </div>

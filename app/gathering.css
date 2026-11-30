@@ -654,3 +654,15 @@
 /* Names can be up to 20 characters (NAME_MAX): long ones end in "…" rather than pushing things over. */
 .guest figcaption span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .p-head .me { min-width: 0; max-width: 70%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* "Click anywhere to start": shown on the TV only while the browser is refusing sound (StartSound in
+   app/host/tv.tsx). The whole screen is the button; any click or key press anywhere starts the sound. */
+.start-sound { position: absolute; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(5, 6, 8, 0.62); cursor: pointer; animation: start-sound-in 0.4s ease-out; }
+.start-sound .card { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 34ch; padding: 26px 34px; text-align: center; background: var(--paper, #efe3c8); color: var(--ink, #141414); box-shadow: 0 0 0 4px var(--ink, #141414), 10px 10px 0 4px rgba(0, 0, 0, 0.55); }
+.start-sound .card .spk { width: 54px; height: 54px; animation: start-sound-pulse 1.6s ease-in-out infinite; }
+.start-sound .card b { font: 400 2.2rem/1.1 var(--pixel); letter-spacing: 0.04em; }
+.start-sound .card span { font: 1.15rem/1.4 var(--body); }
+.start-sound.deep .card { background: #0d1a1f; color: #d8ece9; box-shadow: 0 0 0 3px #b48a3c, 10px 10px 0 3px rgba(0, 0, 0, 0.6); }
+@keyframes start-sound-in { from { opacity: 0; } }
+@keyframes start-sound-pulse { 50% { transform: scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .start-sound .card .spk { animation: none; } }

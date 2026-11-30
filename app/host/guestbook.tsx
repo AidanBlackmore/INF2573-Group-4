@@ -13,12 +13,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Player, View } from "@/lib/gathering/game";
 import { BOOK_FIRST_NAME_AT, BOOK_NAME_MS, BOOK_OPEN_AT } from "@/lib/gathering/onboarding";
 import { sound } from "@/lib/gathering/sound";
-import { Line } from "../_ui/bits";
+import { Line, picOf } from "../_ui/bits";
 
 const W = 1000, H = 600;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const frame = () => new Promise((r) => requestAnimationFrame(r));
-const picOf = (p: Player) => p.portrait_url ?? `/figma/av-${p.portrait ?? 1}.jpg`;
 // Arrival times in the book, as if it were 1891: one guest every two minutes from 7:40.
 const arrived = (i: number) => `7:${String(40 + i * 2).padStart(2, "0")} pm`;
 // One hand per guest, in turn (fonts in app/layout.tsx), at the size that suits each.

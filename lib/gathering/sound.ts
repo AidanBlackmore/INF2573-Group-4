@@ -118,8 +118,11 @@ export class Sound {
       const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
       // Settings from before the master volume: keep the switches, not the old music-only volume.
       const old = saved ? null : JSON.parse(localStorage.getItem(OLD_KEY) ?? "null");
-      if (saved) this.settings = { ...DEFAULTS, ...saved };
-      else if (old) this.settings = { ...DEFAULTS, music: old.music ?? true, narrator: old.narrator ?? true, effects: old.effects ?? true, muted: Boolean(old.muted) };
+      // The narrator is on and nothing is muted every time the TV opens (a "Narrator off" or Mute
+      // from an earlier game used to stick and silence the next one); the volume, music and
+      // effects switches are remembered.
+      if (saved) this.settings = { ...DEFAULTS, ...saved, narrator: true, muted: false };
+      else if (old) this.settings = { ...DEFAULTS, music: old.music ?? true, effects: old.effects ?? true };
     } catch {
       // Private mode or blocked storage: use the defaults.
     }
@@ -197,12 +200,29 @@ export class Sound {
     if (v.paused) {
       v.onplay = v.onended = v.onerror = null;
       v.src = SILENT;
-      v.play().then(() => this.allowed(), () => {});
+      v.play().then(
+        () => this.allowed(),
+        (e: Error) => {
+          if (e?.name === "NotAllowedError") this.gate(true);
+        },
+      );
     }
     ctx?.resume().then(() => ctx.state === "running" && this.allowed(), () => {});
   }
 
+  // Whether the browser is refusing sound until someone clicks or presses a key on the TV page. The
+  // TV then asks for one click (StartSound in app/host/tv.tsx). Browsers allow sound on a page only
+  // after a click or key press there (unless the site is allowed to autoplay), and in Trapped Below
+  // nobody touches the TV, so without that click the captain was never heard.
+  needsClick = false;
+  private gate(on: boolean) {
+    if (this.needsClick === on) return;
+    this.needsClick = on;
+    this.emit();
+  }
+
   private allowed() {
+    this.gate(false);
     if (this.unlocked) return;
     this.unlocked = true;
     // A line the browser blocked before the click: read it now.
@@ -443,6 +463,7 @@ export class Sound {
       this.state = "blocked";
       this.speaking = false;
       this.unlocked = false;
+      this.gate(true);
       this.emit();
     });
   }

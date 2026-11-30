@@ -252,6 +252,19 @@ describe("narrator lifecycle", () => {
     expect(voice().paused).toBe(false);
   });
 
+  it("a blocked line asks the TV for a click, and the click clears it", async () => {
+    FakeAudio.block = true;
+    (s as unknown as { unlocked: boolean }).unlocked = false;
+    s.narrate("tb_brief:0:tb-brief-open", ["tb-brief-open"]);
+    await flush();
+    expect(s.needsClick).toBe(true);
+    FakeAudio.block = false;
+    window.dispatchEvent(new Event("pointerdown"));
+    await flush();
+    expect(s.needsClick).toBe(false);
+    expect(voice().src).toBe("/narration/tb-brief-open.mp3");
+  });
+
   it("a screen that moves on by itself waits for the line being read, unless skipped", () => {
     const told = vi.fn();
     s.onNarration(told);
@@ -325,13 +338,16 @@ describe("master volume", () => {
     expect(FakeAudio.all.some((a) => a.src.includes("/audio/ambience.mp3") && !a.paused && a.volume > 0.05)).toBe(true);
   });
 
-  it("remembers the volume and mute between pages", async () => {
-    s.set({ volume: 35, muted: true });
+  it("remembers the volume between pages, but starts unmuted with the narrator on", async () => {
+    s.set({ volume: 35, muted: true, narrator: false, music: false });
     vi.resetModules();
     const { Sound: Again } = await import("@/lib/gathering/sound");
     const t = new Again();
     expect(t.settings.volume).toBe(35);
-    expect(t.settings.muted).toBe(true);
+    expect(t.settings.music).toBe(false);
+    // A Mute or "Narrator off" from an earlier game used to stick and silence the next one.
+    expect(t.settings.muted).toBe(false);
+    expect(t.settings.narrator).toBe(true);
   });
 });
 
