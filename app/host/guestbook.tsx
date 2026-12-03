@@ -17,6 +17,10 @@ import { Line, picOf } from "../_ui/bits";
 
 const W = 1000, H = 600;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// The quill writing everyone in and the book shutting run this many times faster than first
+// designed (asked for on December 3, 2026, to keep the live demo short). The book opens while
+// everyone is still signing, so the opening keeps its pace. The CSS side is .gb-quick in guestbook.css.
+const QUICK = 2.25;
 const frame = () => new Promise((r) => requestAnimationFrame(r));
 // Arrival times in the book, as if it were 1891: one guest every two minutes from 7:40.
 const arrived = (i: number) => `7:${String(40 + i * 2).padStart(2, "0")} pm`;
@@ -104,15 +108,23 @@ export function GuestBook({ view, onSkip, onDone }: { view: View; onSkip: () => 
       // Wait until every guest has signed on their phone, then the quill writes them in.
       while (e.alive && latest.current.order.length < n) await sleep(200);
       await frame();
+      scene.current?.classList.add("gb-quick");
       for (let i = 0; i < n; i++) {
         if (!e.alive) return;
+        // The closing line ("Everyone is here...", 4.6 s) starts two names from the end, once the
+        // opening line is over, so it's heard in full even though the book now shuts faster.
+        if (i === Math.max(0, n - 2) && sound().mayMoveOn("book-1")) setShut(true);
         await writeName(e, i, BOOK_NAME_MS - 700);
       }
       if (!e.alive) return;
-      await sleep(600);
+      await sleep(600 / QUICK);
       setShut(true);
       await shutBook(e);
-      if (e.alive) setTimeout(() => e.alive && onDone(), 1800);
+      // The intro would cut the closing line off: let it finish (never more than 5 s), and show the
+      // sealed book for a moment.
+      const t1 = performance.now();
+      while (e.alive && !sound().mayMoveOn("book-2") && performance.now() - t1 < 5000) await sleep(100);
+      if (e.alive) setTimeout(() => e.alive && onDone(), Math.max(300, 1800 / QUICK - (performance.now() - t1)));
     })();
     return () => {
       e.alive = false;
@@ -176,8 +188,8 @@ export function GuestBook({ view, onSkip, onDone }: { view: View; onSkip: () => 
     }
     row.classList.add("pinned");
     quill.current?.classList.add("on");
-    await glide(e, stagePoint(svg, bb.x, 44), 450);
-    const dur = Math.max(900, ms - 450), sc = sound().scratch(), t0 = performance.now();
+    await glide(e, stagePoint(svg, bb.x, 44), 450 / QUICK);
+    const dur = Math.max(900, ms - 450) / QUICK, sc = sound().scratch(), t0 = performance.now();
     for (;;) {
       if (!e.alive) return sc.stop();
       const t = Math.min(1, (performance.now() - t0) / dur);
@@ -238,31 +250,31 @@ export function GuestBook({ view, onSkip, onDone }: { view: View; onSkip: () => 
   async function shutBook(e: typeof engine.current) {
     const b = book.current!, q = quill.current;
     if (!e.alive) return;
-    await glide(e, { x: 990, y: 590 }, 500);
+    await glide(e, { x: 990, y: 590 }, 500 / QUICK);
     q?.classList.remove("on");
-    await sleep(500);
+    await sleep(500 / QUICK);
     if (!e.alive) return;
     // The cover closes over the pages (no pages fluttering back: while the book closes and slides
     // to the middle they stuck out past the stage).
     sound().whoosh(1);
     b.classList.add("closed");
-    await sleep(1500);
+    await sleep(1500 / QUICK);
     if (!e.alive) return;
     if (flips.current) flips.current.style.display = "none";
     sound().bookShut();
     scene.current?.classList.add("gb-thump");
     setTimeout(() => scene.current?.classList.remove("gb-thump"), 400);
     puff(dust.current, 700, 470, 70);
-    await sleep(500);
+    await sleep(500 / QUICK);
     b.classList.add("centred");
-    await sleep(1100);
+    await sleep(1100 / QUICK);
     if (!e.alive) return;
     b.classList.add("sealed");
     setTimeout(() => {
       if (!e.alive) return;
       sound().seal();
       puff(dust.current, 500, 420, 40);
-    }, 500);
+    }, 500 / QUICK);
   }
 
   return (
