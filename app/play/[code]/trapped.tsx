@@ -12,6 +12,7 @@ import {
 } from "@/lib/gathering/trapped";
 import { PipeTile, airNow, lowAir, phoneFocus } from "../../host/trapped";
 import { SUB_BANK, RATINGS, label } from "@/lib/gathering/bank";
+import { DeepWelcome, practiced } from "./trapped-practice";
 
 type Ctx = { view: View; run: (fn: string, args?: Record<string, unknown>) => Promise<boolean>; busy: boolean; error: string | null };
 
@@ -274,7 +275,7 @@ function PhoneBody({ ctx, now, focus }: { ctx: Ctx; now: () => number; focus: bo
     );
   }
 
-  if (phase === "tb_crew") return me.answered ? <LookUp text={LOOK.tb_crew} /> : <CrewFile ctx={ctx} />;
+  if (phase === "tb_crew") return me.answered ? <LookUp text={LOOK.tb_crew} /> : <CrewStart ctx={ctx} />;
   if (phase === "tb_orders") return <Orders ctx={ctx} />;
   if (phase === "tb_watch") return <Watch ctx={ctx} focus={focus} now={now} />;
   if (phase === "tb_hands") return <Hands ctx={ctx} now={now} />;
@@ -355,6 +356,14 @@ function HatchBolt({ ctx }: { ctx: Ctx }) {
 }
 
 // ---------- the crew file ----------
+
+// New players get the practice round first (trapped-practice.tsx), once per room.
+function CrewStart({ ctx }: { ctx: Ctx }) {
+  const roomId = ctx.view.room.id;
+  const [ready, setReady] = useState(() => practiced(roomId));
+  if (!ready) return <DeepWelcome view={ctx.view} onDone={() => setReady(true)} />;
+  return <CrewFile ctx={ctx} />;
+}
 
 function CrewFile({ ctx }: { ctx: Ctx }) {
   const { view, run, busy, error } = ctx;

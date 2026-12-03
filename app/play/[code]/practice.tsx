@@ -431,7 +431,7 @@ function Practice({ view, onEnd }: { view: View; onEnd: (completed: boolean, ste
         </div>
       </div>
       {body}
-      {beat.screen !== "end" && <Coach target={beat.spot ?? null} find={find} beat={beat} step={i} onNext={next} onSkip={() => onEnd(false, i + 1, seconds())} />}
+      {beat.screen !== "end" && <Coach target={beat.spot ?? null} find={find} beat={beat} todo={TODO[beat.act ?? ""] ?? null} step={i} onNext={next} onSkip={() => onEnd(false, i + 1, seconds())} />}
     </div>
   );
 }
@@ -443,8 +443,13 @@ type Box = { x: number; y: number; w: number; h: number; vw: number; vh: number 
 // Dims the screen except around the spotlit part, which stays tappable, and puts one short line
 // beside it. Rendered into <body>: the phone's paper card has a CSS filter, which would trap fixed
 // elements. The practice's Skip stays above the shade.
-function Coach({ target, find, beat, step, onNext, onSkip }: {
-  target: Spot | null; find: (k: Spot) => HTMLElement | null; beat: Beat; step: number; onNext: () => void; onSkip: () => void;
+// What to do, shown on the spotlight's edge, for each kind of action.
+const TODO: Record<string, string> = { vote: "Pick one, then Vote", cut: "Tap a wire", open: "Tap to open", ok: "Tap Got it" };
+
+// Shared with Trapped Below's practice round (trapped-practice.tsx): `world` picks the look.
+// `todo`: the big "what to do" chip, or null for steps that move on by themselves.
+export function Coach<K extends string>({ target, find, beat, todo, step, onNext, onSkip, world }: {
+  target: K | null; find: (k: K) => HTMLElement | null; beat: { say: string; hint?: string; auto?: number }; todo: string | null; step: number; onNext: () => void; onSkip: () => void; world?: string;
 }) {
   const [box, setBox] = useState<Box | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -480,7 +485,6 @@ function Coach({ target, find, beat, step, onNext, onSkip }: {
     : {};
   // The line goes above the spotlight if there's room (where the eye starts), otherwise below.
   // What to do sits between the line and the spotlight: big, red, with an arrow into the spotlit part.
-  const todo = beat.act === "vote" ? "Pick one, then Vote" : beat.act === "cut" ? "Tap a wire" : beat.act === "open" ? "Tap to open" : beat.act === "ok" ? "Tap Got it" : null;
   const gap = todo ? 70 : 12;
   let place: CSSProperties = {};
   let chip: CSSProperties | null = null;
@@ -493,7 +497,7 @@ function Coach({ target, find, beat, step, onNext, onSkip }: {
     chip = { left: x, top: above ? hole.t - 10 : Math.min(hole.b + 10, box.vh - 160) };
   }
   return createPortal(
-    <div className="gathering coach" data-side={hole ? "spot" : "middle"}>
+    <div className="gathering coach" data-side={hole ? "spot" : "middle"} data-world={world}>
       <div className="coach-shade" style={shade} onClick={beat.auto ? onNext : undefined} />
       <button className="coach-skip-top" onClick={onSkip}>
         Skip practice

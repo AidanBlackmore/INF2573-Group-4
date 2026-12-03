@@ -422,6 +422,7 @@ export function TrappedTv({ view, now: nowFn, busy, run, onAnother, feedbackUrl 
             <p className="tb-narr">Four quick questions about you. Be honest: repairs depend on them.</p>
             <Steps
               steps={[
+                ["phone", "New? Practice round first."],
                 ["phone", "Answer 4 questions."],
                 ["phone", "Then your secret role appears."],
               ]}

@@ -705,3 +705,51 @@
 .tb-evidence td small { display: block; overflow-wrap: anywhere; }
 .tb-evidence td small.q { font: 400 0.75em var(--pixel); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .tb-evidence td { overflow-wrap: anywhere; }
+
+/* ---------- Phone: the practice round, after the dive (app/play/[code]/trapped-practice.tsx) ---------- */
+.tbp-ask { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+.tbp-art { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; box-shadow: 0 0 0 2px rgba(216, 236, 233, 0.35), 0 8px 20px rgba(0, 0, 0, 0.6); }
+.tbp-ask .tb-fine { font-size: 1.05rem; }
+.tbp { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+.tbp-dots { display: inline-flex; gap: 6px; align-items: center; }
+.tbp-dots i { width: 9px; height: 9px; border: 2px solid var(--muted); }
+.tbp-dots i.past { background: var(--muted); }
+.tbp-dots i.on { background: var(--alarm); border-color: var(--alarm); }
+.tbp-fill { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.tbp-task { display: flex; flex-direction: column; gap: 8px; }
+.tbp .tb-porthole { margin-top: 18px; }
+.tbp-rooms h3, .tbp-fixed h3 { margin: 0; }
+.tbp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.tbp-list li { display: flex; flex-direction: column; gap: 0; padding: 4px 0; border-top: 1px dashed rgba(216, 236, 233, 0.3); }
+.tbp-list li b { font: 400 1.1rem/1.1 var(--pixel); color: #fff; letter-spacing: 0.04em; }
+.tbp-list li span { font: 0.92rem/1.25 var(--body); color: var(--glow); }
+.tbp-rooms .p-btn { margin-top: 4px; }
+.tbp-clues { display: flex; flex-direction: column; gap: 2px; }
+.tbp .tb-wire.tbp-missed { animation: tbp-miss 0.35s; opacity: 0.55; }
+@keyframes tbp-miss { 0%, 100% { transform: none; } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+.tbp-fixed h3 { font: 400 2.4rem var(--pixel); color: var(--good); }
+.tbp-air { display: flex; align-items: baseline; gap: 10px; }
+.tbp-air b { font: 400 2.2rem/1 var(--pixel); color: var(--glow); font-variant-numeric: tabular-nums; }
+.tbp-air .up { font: 400 1.2rem var(--pixel); color: var(--good); text-transform: uppercase; letter-spacing: 0.06em; animation: tbp-up 1.2s ease-out both; }
+@keyframes tbp-up { from { transform: translateY(10px); opacity: 0; } }
+.tbp-board table { font-size: 1rem; }
+.tbp-end { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+.tbp-recap { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tbp-recap li { padding: 8px 12px; background: rgba(4, 14, 18, 0.88); border-left: 4px solid var(--alarm); font: 1.05rem/1.35 var(--body); color: var(--glow); }
+.tbp-recap b { color: #fff; }
+
+/* The spotlight (Coach in practice.tsx) in the submarine's colours. */
+.coach[data-world="deep"] { font-family: var(--body); }
+.coach[data-world="deep"] .coach-shade { background: rgba(1, 6, 8, 0.78); }
+.coach[data-world="deep"] .coach-ring { border-color: var(--glow); border-radius: 6px; animation-name: tbp-ring; }
+@keyframes tbp-ring { 0%, 100% { box-shadow: 0 0 0 3px #071013, 0 0 18px 4px rgba(216, 236, 233, 0.35); } 50% { box-shadow: 0 0 0 3px #071013, 0 0 30px 10px rgba(216, 236, 233, 0.6); } }
+/* On a small phone the line can sit over the spotlit part: taps go through it to the button below. */
+.coach[data-world="deep"] .coach-box { pointer-events: none; }
+.coach[data-world="deep"] .coach-box { background: linear-gradient(180deg, rgba(18, 64, 74, 0.97), rgba(8, 33, 41, 0.98)); color: var(--glow); border-left: 4px solid var(--alarm); border-radius: 4px; box-shadow: 0 0 0 2px rgba(216, 236, 233, 0.35), 0 10px 30px rgba(0, 0, 0, 0.7); }
+.coach[data-world="deep"] .coach-box b { font: 400 1.45rem/1.15 var(--pixel); color: #fff; letter-spacing: 0.02em; }
+.coach[data-world="deep"] .coach-box p { color: var(--muted); font-size: 0.98rem; }
+.coach[data-world="deep"] .coach-timer { background: var(--alarm); }
+.coach[data-world="deep"] .coach-do { background: var(--alarm); color: #071013; font: 400 1.4rem/1 var(--pixel); letter-spacing: 0.04em; text-transform: uppercase; box-shadow: 0 0 0 3px #071013, 0 6px 14px rgba(0, 0, 0, 0.6); }
+.coach[data-world="deep"] .coach-do[data-side="above"] .coach-arrow { border-top-color: #071013; }
+.coach[data-world="deep"] .coach-do[data-side="below"] .coach-arrow { border-bottom-color: #071013; }
+.coach[data-world="deep"] .coach-skip-top { background: rgba(8, 33, 41, 0.95); color: var(--glow); font: 400 1rem var(--pixel); letter-spacing: 0.06em; text-transform: uppercase; box-shadow: 0 0 0 2px rgba(216, 236, 233, 0.45); border-radius: 4px; }

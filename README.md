@@ -204,6 +204,8 @@ The events come in two layers, so you can look at the whole game or at one story
 | Event | Sent by | When | Properties |
 |---|---|---|---|
 | `trapped_onboarding_completed` | TV | The hatch is sealed | `skipped` (everyone tapped "We know how to play"), `slips`, `seconds` |
+| `trapped_practice_choice` | phone | After the dive, a player picks "Start practice" or "I know how to play" | `played_before` |
+| `trapped_practice_finished` | phone | A player finishes or skips Trapped Below's practice round | `completed`, `step` (where they stopped), `steps`, `seconds` |
 | `trapped_crew_file_submitted` | phone | A player files their crew file | `shuffles` (questions swapped), `seconds` (never the answers) |
 | `trapped_round_started` | TV | Each watch starts | `round`, `pairs`, `air_left` (seconds) |
 | `trapped_repair_done` | TV | A pair finishes a repair | `kind` (`wires` or `guide`), `result` (`ok`, or `fail` when out of tries), `tries`, `seconds`, `round` |
