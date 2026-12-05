@@ -233,3 +233,9 @@
 .mm-scene .mm-trifle .knife-svg { width: auto; height: 170px; }
 .mm-scene .mm-role .memory-art.knife .knife-svg { width: auto; height: 90px; }
 .mm-talk { position: absolute; top: -10px; right: -12px; z-index: 2; background: var(--paper-light); padding: 0 8px 4px; font: 700 1.3rem/1 var(--body); box-shadow: 0 0 0 2px var(--ink); border-radius: 10px 10px 10px 0; animation: tb-chipin 0.3s ease-out; }
+
+/* The quill writing everyone in, 2.25 times faster (QUICK in guestbook.tsx). The book's own
+   transitions (shutting, sliding to the middle, the seal) keep their pace. */
+.gb-scene.gb-quick { --q: 2.25; }
+.gb-quick .gb-quill { transition-duration: calc(0.4s / var(--q)); }
+.gb-quick .gb-row.pinned .gb-sig text.wet { animation-duration: calc(3s / var(--q)); }

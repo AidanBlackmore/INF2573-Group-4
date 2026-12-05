@@ -17,6 +17,10 @@ import { Line, picOf } from "../_ui/bits";
 
 const W = 1000, H = 600;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// The quill writes everyone in this many times faster than first designed (asked for on
+// December 3, 2026, to keep the live demo short). Opening, shutting and sealing the book keep their
+// pace. The CSS side is .gb-quick in guestbook.css.
+const QUICK = 2.25;
 const frame = () => new Promise((r) => requestAnimationFrame(r));
 // Arrival times in the book, as if it were 1891: one guest every two minutes from 7:40.
 const arrived = (i: number) => `7:${String(40 + i * 2).padStart(2, "0")} pm`;
@@ -104,6 +108,7 @@ export function GuestBook({ view, onSkip, onDone }: { view: View; onSkip: () => 
       // Wait until every guest has signed on their phone, then the quill writes them in.
       while (e.alive && latest.current.order.length < n) await sleep(200);
       await frame();
+      scene.current?.classList.add("gb-quick");
       for (let i = 0; i < n; i++) {
         if (!e.alive) return;
         await writeName(e, i, BOOK_NAME_MS - 700);
@@ -112,7 +117,10 @@ export function GuestBook({ view, onSkip, onDone }: { view: View; onSkip: () => 
       await sleep(600);
       setShut(true);
       await shutBook(e);
-      if (e.alive) setTimeout(() => e.alive && onDone(), 1800);
+      // Show the sealed book for a moment, and never cut off the closing line (at most 5 s more).
+      const t1 = performance.now();
+      while (e.alive && !sound().mayMoveOn("book-2") && performance.now() - t1 < 5000) await sleep(100);
+      if (e.alive) setTimeout(() => e.alive && onDone(), Math.max(300, 1800 - (performance.now() - t1)));
     })();
     return () => {
       e.alive = false;
@@ -176,8 +184,8 @@ export function GuestBook({ view, onSkip, onDone }: { view: View; onSkip: () => 
     }
     row.classList.add("pinned");
     quill.current?.classList.add("on");
-    await glide(e, stagePoint(svg, bb.x, 44), 450);
-    const dur = Math.max(900, ms - 450), sc = sound().scratch(), t0 = performance.now();
+    await glide(e, stagePoint(svg, bb.x, 44), 450 / QUICK);
+    const dur = Math.max(900, ms - 450) / QUICK, sc = sound().scratch(), t0 = performance.now();
     for (;;) {
       if (!e.alive) return sc.stop();
       const t = Math.min(1, (performance.now() - t0) / dur);
